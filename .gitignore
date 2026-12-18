@@ -1,0 +1,30 @@
+# Build artifacts & compiled CUDA extensions
+kernels/build/
+kernels/experimental/build/
+*.so
+*.o
+*.cubin
+*.ptx
+*.fatbin
+_obj/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Secrets & local runtime configs
+.api_key
+.env
+*.token
+hf_token*
+
+# Logs, traces & large benchmark dumps
+logs/
+results/
+*.log
+*.trace.json*
+*.nsys-rep
+*.ncu-rep
+tilelang-cache/

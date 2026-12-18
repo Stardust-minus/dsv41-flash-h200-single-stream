@@ -1,0 +1,53 @@
+dsv41-flash-h200-single-stream
+Hopper SM90a (H200 SXM) single-stream decode optimizations for DeepSeek-V4.1-Flash on vLLM v0.35.0
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+This repository builds on, overlays, or adapts code and ideas from the following
+upstream projects, each remaining the copyright of its respective authors.
+Their NOTICE and LICENSE files are reproduced under third_party/.
+
+================================================================================
+1. vLLM (Apache License, Version 2.0)
+   Copyright contributors to the vLLM project
+   https://github.com/vllm-project/vllm
+
+   Files under `overlay/vllm/` modify or extend files from `vllm/vllm-openai:v0.35.0`.
+   The unified diff against stock vLLM v0.35.0 is provided in
+   `patches/vllm-v0.35.0-hopper.patch`.
+
+================================================================================
+2. NVIDIA TensorRT-LLM / DeepSeek-V4.1 NVIDIA ops in vLLM (Apache License, Version 2.0)
+   Copyright (c) NVIDIA CORPORATION & AFFILIATES
+
+   Selected files under `overlay/vllm/models/deepseek_v41/nvidia/` build on
+   NVIDIA's vLLM DeepSeek-V4.1 integration (CuTe DSL mHC, AllReduce, DSpark,
+   Hopper specialized decode).
+
+================================================================================
+3. Sequester-AG/ds41h & BRRR (Apache License, Version 2.0)
+   ds41h: Copyright 2026 Sequester AG — https://github.com/Sequester-AG/ds41h
+   BRRR:  Copyright 2026 Fraser Price — https://huggingface.co/fraserprice/DeepSeek-4.1-Flash-1017-BRRR
+
+   NOTICE and LICENSE: third_party/ds41h/ and third_party/brrr/.
+
+   Many kernels and overlay files adapt code or ideas from these projects and
+   were modified for vLLM v0.35.0 and DeepSeek-V4.1-Flash-1214. Each such file
+   names its upstream source in its header comment. Examples:
+   - Relaxed polling + exit `fence.acq_rel.sys` (replacing `ld.acquire` spin loops)
+   - `fence.proxy.async.shared::cta` cross-proxy fencing for TMA/async shared memory
+   - Sequence-parallel Prefill row sharding (`overlay/vllm/models/deepseek_v41/nvidia/prefill_sp.py`)
+   - Candidate-block Indexer design & persistent SMEM-resident Markov Draft Tail design
+   - Single-node CUDA Graph DeepGEMM fast dispatch (`hopper_prefill_dg_fast.cu`, opt-in)
+   - Teacher-forced full-vocab KL exactness evaluation methodology (`bench/exact_kl_eval.py`)
+
+   Note: Unlike ds41h R12's lossy W4A8 Target MoE, all default-enabled Target
+   Decode & Prefill kernels in this repository preserve full 16-bit activations
+   (lossless W4A16 MXFP4 / native BF16-MXFP8) and pass multi-run full-vocab KL
+   exactness gates against stock vLLM v0.35.0.
+
+================================================================================
+4. FlashMLA & DeepSeek-V4.1-Flash (MIT License)
+   Copyright (c) DeepSeek
+   https://github.com/vllm-project/FlashMLA
+   https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214
+   License texts: third_party/flashmla/LICENSE, third_party/deepseek/LICENSE
