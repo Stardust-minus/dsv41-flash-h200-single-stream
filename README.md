@@ -36,13 +36,14 @@ Full tables, per-tag KL breakdown, and methodology caveats are documented in [do
 │   ├── draft3l/                    # Headers for experimental 3-layer draft megakernel
 │   ├── experimental/               # Research kernels: Megakernel v2 proto & half-fused attn
 │   └── hopper_*.cu                 # Production & experimental SM90a kernels
-├── overlay/vllm/                   # ONLY the 28 modified/added vLLM v0.35.0 Python files
-│   ├── entrypoints/serve/middleware/authenticate.py   # Bearer + x-api-key (Anthropic API)
+├── overlay/vllm/                   # ONLY the 29 modified/added vLLM v0.35.0 Python files
+│   ├── entrypoints/serve/middleware/authenticate.py         # Bearer + x-api-key (Anthropic API)
+│   ├── entrypoints/serve/middleware/deepseek_search_proxy.py # Optional Claude Code web_search -> DeepSeek API
 │   ├── model_executor/model_loader/weight_utils.py
 │   ├── models/deepseek_v41/...     # Hopper decode/prefill/SP/DSpark integrations
 │   └── v1/worker/gpu/spec_decode/dspark/...
 ├── patches/
-│   └── vllm-v0.35.0-hopper.patch   # Exact unified diff (28 files) vs stock vllm/vllm-openai:v0.35.0
+│   └── vllm-v0.35.0-hopper.patch   # Exact unified diff (29 files) vs stock vllm/vllm-openai:v0.35.0
 ├── scripts/
 │   ├── build-kernels.sh            # Build all 24 .so extensions inside Docker
 │   ├── serve-tp4.sh                # Portable 4x H200 SXM launcher (overlay-mounted)
@@ -92,6 +93,7 @@ HF_CACHE_DIR=/path/to/huggingface_cache \
 ```
 * Scripts pin `VLLM_USE_RUST_FRONTEND=0` so vLLM's Python frontend serves both **OpenAI** (`/v1/chat/completions`) and **Anthropic** (`/v1/messages`, `/v1/messages/count_tokens`).
 * The included [authenticate.py](overlay/vllm/entrypoints/serve/middleware/authenticate.py) overlay extends `--api-key` / `VLLM_API_KEY` to accept **both** `Authorization: Bearer <KEY>` and `x-api-key: <KEY>` (required by Anthropic SDK / Claude Code).
+* **Optional Claude Code `WebSearch` forwarding**: Set `DEEPSEEK_SEARCH_API_KEY=sk-...` (optional `DEEPSEEK_SEARCH_MODEL=deepseek-chat`) so [deepseek_search_proxy.py](overlay/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py) transparently forwards Anthropic server-side `web_search_*` sub-requests to `https://api.deepseek.com/anthropic/v1/messages` (after local API-key auth succeeds), while keeping all regular chat and local tool calls on your local H200s.
 
 ### 3. Bare-Metal / Custom Container Usage
 Alternatively, apply [patches/vllm-v0.35.0-hopper.patch](patches/vllm-v0.35.0-hopper.patch) or run `./scripts/apply-overlay.sh --backup`, compile via `python3 kernels/build_exts.py`, and set `HOPPER_KERNEL_BUILD_DIR=/path/to/kernels/build`.

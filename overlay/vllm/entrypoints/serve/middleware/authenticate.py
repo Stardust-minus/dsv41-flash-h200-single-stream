@@ -25,7 +25,10 @@ class AuthenticationMiddleware:
     """
 
     def __init__(self, app: ASGIApp, tokens: list[str]) -> None:
-        self.app = app
+        from .deepseek_search_proxy import DeepSeekSearchProxyMiddleware
+
+        # Wrap inner app so DeepSeek web_search forwarding ALWAYS runs AFTER auth succeeds.
+        self.app = DeepSeekSearchProxyMiddleware(app)
         self.api_tokens = [hashlib.sha256(t.encode("utf-8")).digest() for t in tokens]
 
     def _matches_any(self, candidate: str) -> bool:
