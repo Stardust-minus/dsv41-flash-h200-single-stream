@@ -129,6 +129,13 @@ def _hopper_aux_mma_scratch(device_index: int) -> tuple[torch.Tensor, torch.Tens
     return p0, p1
 
 
+@functools.cache
+def _hopper_wqa_sk_scratch(device_index: int) -> torch.Tensor:
+    """Static FP32 Split-K=4 partials buffer for wqa_wkv N32 GEMV (688 KB/GPU)."""
+    dev = torch.device("cuda", device_index)
+    return torch.empty((4, 24, 1792), dtype=torch.float32, device=dev)
+
+
 def mxfp8_linear_as_bf16() -> bool:
     """Whether the MXFP8 linear layers run as BF16 GEMMs: on A100 (SM80) and
     H100 (SM90), whose MXFP8 kernels (Marlin, Humming) are slower than cuBLAS
@@ -626,6 +633,65 @@ class DeferringMarlinExperts(MarlinExperts):
         )
 
 
+_HUMMING_BIAS_PERM: tuple[int, ...] = (
+    0, 1, 8, 9, 16, 17, 24, 25,
+    2, 3, 10, 11, 18, 19, 26, 27,
+    4, 5, 12, 13, 20, 21, 28, 29,
+    6, 7, 14, 15, 22, 23, 30, 31,
+)
+
+
+def _hopper_unpack_humming_scale2(
+    exp: Any, attr_name: str, num_e: int, min_cols: int
+) -> torch.Tensor | None:
+    """Return contiguous FP32 scale_2 for Hopper MoE V4:
+    - 1D (WeightScale2Type.TENSOR): [E] float32 returned as-is.
+    - 2D (WeightScale2Type.CHANNEL): [E, N_pad] bf16/fp16/fp32 unpermuted once
+      via the involutive 32-element transform_humming_bias bijection and cached.
+    """
+    t = getattr(exp, attr_name, None)
+    if t is None:
+        return None
+    if t.ndim == 1:
+        if t.shape == (num_e,) and t.dtype == torch.float32 and t.is_contiguous():
+            return t
+        return None
+    if (
+        t.ndim == 2
+        and t.shape[0] == num_e
+        and t.shape[1] >= min_cols
+        and (t.shape[1] % 32) == 0
+        and t.dtype in (torch.bfloat16, torch.float16, torch.float32)
+    ):
+        cache_name = f"_hopper_{attr_name}_f32"
+        cached = getattr(exp, cache_name, None)
+        if (
+            cached is not None
+            and cached.shape == t.shape
+            and cached.device == t.device
+            and cached.dtype == torch.float32
+        ):
+            return cached
+        if torch.cuda.is_current_stream_capturing():
+            return None
+        e, n = t.shape
+        unpacked = (
+            t.reshape(e, n // 32, 32)[..., _HUMMING_BIAS_PERM]
+            .reshape(e, n)
+            .to(torch.float32)
+            .contiguous()
+        )
+        setattr(exp, cache_name, unpacked)
+        logger.info_once(
+            "DeepSeek-V4.1 Hopper MoE V4: unpacked WeightScale2Type.CHANNEL %s %s %s -> FP32",
+            attr_name,
+            tuple(t.shape),
+            t.dtype,
+        )
+        return unpacked
+    return None
+
+
 if HummingIndexedExperts is not None:
 
     class DeferringHummingExperts(HummingIndexedExperts):
@@ -653,6 +719,14 @@ if HummingIndexedExperts is not None:
                 super().process_weights_after_loading(layer)
             if self.moe_config.use_deferred_moe_finalize and self.w1_scale is not None:
                 self._ensure_route_index(self.w1_scale.device)
+            if self.g1_alphas is not None and self.g1_alphas.ndim == 2:
+                _hopper_unpack_humming_scale2(
+                    self, "g1_alphas", self.g1_alphas.shape[0], 0
+                )
+            if self.g2_alphas is not None and self.g2_alphas.ndim == 2:
+                _hopper_unpack_humming_scale2(
+                    self, "g2_alphas", self.g2_alphas.shape[0], 0
+                )
 
         def apply(
             self,
@@ -675,12 +749,14 @@ if HummingIndexedExperts is not None:
             defer = self.moe_config.should_defer_moe_finalize(hidden_states.shape[0])
             if os.environ.get("HOPPER_NO_MOE"):
                 hopper_ext = None
+                _is_v4_ext = False
             else:
                 hopper_ext = (
                     None
                     if os.environ.get("HOPPER_NO_MOE_V4")
                     else _load_hopper_ext("hopper_mxfp4_moe_v4")
                 )
+                _is_v4_ext = hopper_ext is not None
                 if hopper_ext is None:
                     hopper_ext = _load_hopper_ext("hopper_mxfp4_moe_prod")
             _is_tp4_shape = (
@@ -698,6 +774,13 @@ if HummingIndexedExperts is not None:
                 and w2.ndim == 3
                 and w2.shape[1] == 6
                 and w2.shape[2] == 40960
+            )
+            _n_inter_chk = 576 if _is_tp4_shape else 320
+            _g1_f32 = _hopper_unpack_humming_scale2(
+                self, "g1_alphas", global_num_experts, 2 * _n_inter_chk
+            )
+            _g2_f32 = _hopper_unpack_humming_scale2(
+                self, "g2_alphas", global_num_experts, 5120
             )
             if (
                 hopper_ext is not None
@@ -718,14 +801,9 @@ if HummingIndexedExperts is not None:
                 and self.w2_scale.element_size() == 1
                 and self.w1_scale.is_contiguous()
                 and self.w2_scale.is_contiguous()
-                and self.g1_alphas is not None
-                and self.g2_alphas is not None
-                and self.g1_alphas.dtype == torch.float32
-                and self.g2_alphas.dtype == torch.float32
-                and self.g1_alphas.shape == (global_num_experts,)
-                and self.g2_alphas.shape == (global_num_experts,)
-                and self.g1_alphas.is_contiguous()
-                and self.g2_alphas.is_contiguous()
+                and _g1_f32 is not None
+                and _g2_f32 is not None
+                and (_is_v4_ext or (_g1_f32.ndim == 1 and _g2_f32.ndim == 1))
                 and topk_ids.is_contiguous()
                 and topk_ids.dtype in (torch.int32, torch.int64)
                 and expert_map is None
@@ -795,8 +873,8 @@ if HummingIndexedExperts is not None:
                             w2,
                             self.w1_scale,
                             self.w2_scale,
-                            self.g1_alphas,
-                            self.g2_alphas,
+                            _g1_f32,
+                            _g2_f32,
                             topk_ids,
                             route_buf,
                             inter13_splits,
@@ -826,8 +904,8 @@ if HummingIndexedExperts is not None:
                             w2,
                             self.w1_scale,
                             self.w2_scale,
-                            self.g1_alphas,
-                            self.g2_alphas,
+                            _g1_f32,
+                            _g2_f32,
                             topk_ids,
                             topk_weights,
                             route_buf,
@@ -858,6 +936,8 @@ if HummingIndexedExperts is not None:
                     and self.w2_scale is not None
                     and self.g1_alphas is not None
                     and self.g2_alphas is not None
+                    and self.g1_alphas.ndim == 1
+                    and self.g2_alphas.ndim == 1
                 ):
                     pf_moe_ext = _load_hopper_ext("hopper_prefill_moe_opt")
                     if pf_moe_ext is not None:

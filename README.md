@@ -12,16 +12,18 @@ Lossless **Hopper SM90a (H200 SXM)** CUDA kernels and non-invasive vLLM `v0.35.0
 
 | Setup | Workload | Stock vLLM v0.35 (TP=4) | **Ours TP=4 (4×H200)** | **Ours TP=8 (8×H200)** |
 |---|---|---:|---:|---:|
-| **`code1x32`** (`c=1`, 32 reqs) | Med ITL / Step | `7.69 ms` | **`4.71 ms`** (`1.63×` faster) | **`3.95 ms`** (sub-4 ms!) |
-| **`code1x32`** (`c=1`, 32 reqs) | Output `tok/s` (`acc`) | `476.6` (`4.06`) | **`906.4`** med / `932.2` peak (`4.49`) | **`1,043.6`** med / **`1,113.3`** peak (`4.32–4.66`) |
-| **`code2`** (`c=2`, 16 reqs) | Med ITL / `tok/s` | `8.81 ms` / `781.3` | **`6.79 ms`** / **`1,237.2`** | **`5.17 ms`** / **`1,559.9`** |
+| **`code1x32`** (`c=1`, 32 reqs) | Med ITL / Step | `7.69 ms` | **`4.56 ms`** (`1.69×` faster; 3× mean `4.561 ms`) | **`3.95 ms`** (sub-4 ms!*) |
+| **`code1x32`** (`c=1`, 32 reqs) | Output `tok/s` (`acc`) | `476.6` (`4.06`) | **`913.2`** med / `935.3` peak (`4.36–4.49`) | **`1,043.6`** med / **`1,113.3`** peak (`4.32–4.66`) |
+| **`code2`** (`c=2`, 16 reqs) | Med ITL / `tok/s` | `8.81 ms` / `781.3` | **`6.79 ms`** / **`1,190.9–1,264.9`** | **`5.17 ms`** / **`1,559.9`** |
 | **`code8` / `code16`** | Output `tok/s` | — | — | **`2,336.3`** / **`3,192.5`** |
-| **`rand1x16`** (`c=1`, 16 reqs) | Mean ITL | `7.44 ms` (`rand1`) | `4.60 ms` (`rand1`) | **`3.87 ms`** |
-| **`agentbench` 8K → 128K** | Decode `ms/step` | — | **`4.77 → 4.86 ms`** (`+0.09 ms`) | **`4.03 → 4.13 ms`** (`+0.10 ms`) |
-| **`agentbench` `new_32k_nothink`** | Output `tok/s` | — | **`1,101.7`** (`4096t`, `acc=5.38`) | — (`153t` natural stop) |
+| **`rand1`** (`c=1`, 4–16 reqs) | Mean ITL | `7.44 ms` (`rand1`) | **`4.43 ms`** (`rand1`, `738.1 tok/s`) | **`3.87 ms`** (`rand1x16`) |
+| **`agentbench` 8K → 128K** | Decode `ms/step` | — | **`4.60 → 4.71 ms`** (`+0.11 ms`) | **`4.03 → 4.13 ms`** (`+0.10 ms`) |
+| **`agentbench` `new_32k_nothink`** | Output `tok/s` | — | **`901.0`** (`4.70 ms/step`, `acc=4.23`) | — (`153t` natural stop) |
 | **Cold Prefill** (`L=28.2K`, no prefix cache) | HTTP E2E TTFT / `tok/s` | `~650+ ms` (Marlin) | **`448.3 ms`** (`69.7K` med / `71.0K` best) | *(skipped)* |
 | **Cold Prefill** (`L=131K`, no prefix cache) | HTTP E2E TTFT / `tok/s` | — | **`2,178.2 ms`** (`66.8K tok/s`) | *(skipped)* |
-| **Quality & Stability** | `nan100` / 6×6 KL Gate | self-noise `2.642e-3` | **`100/100 0 NaN`**, cross-KL `2.445e-3` | **`100/100 0 NaN`** |
+| **Quality & Stability** | `nan100` / 6-run KL Gate | self-noise `2.572e-3` | **`100/100 0 NaN`**, KL `2.636e-3`, Top-1 `98.60%` | **`100/100 0 NaN`** |
+
+*\*TP=8 numbers are from the pre-Tier1/Tier2 `p2p3` run; Tier 1+2 seam & GEMV V7/Split-K4 upgrades apply symmetrically to TP=8.*
 
 Full tables, per-tag KL breakdown, and methodology caveats are documented in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
@@ -112,8 +114,8 @@ Every kernel is transparently labeled by its **actual production status** in `se
 | **8-Layer SM90a Indexer** | `kernels/hopper_indexer_dense.cu`, `kernels/hopper_indexer_cand.cu` | **ON** | Covers all 4 dense (`L2/8/14/20`) + 4 candidate (`L24/28/32/36`) Indexer layers; eliminates `next_n=8` 8× KV re-read, uses 3D-TMA FP8-WGMMA + fused `bmax_fp32` |
 | **Persistent Draft Tail (Markov)** | `kernels/hopper_dtail_v1.cu` | **ON** (`fp8`) | Single persistent kernel keeping sharded `markov_w2` resident in SMEM across all `k=7` Markov steps with NVSwitch `multimem.st` (`HOPPER_DTAIL_BF16=1` switches to BF16) |
 | **Persistent Vocab-Sharded RS V3** | `kernels/hopper_sharded_rs_v3.cu` | **ON** (`B≤2`) | Zero-`grid.sync()` persistent collaborative rejection sampler (`top_p/top_k/min_p`), NVSwitch `multimem.st`, epoch-only `tag_rm` + double-buffered `flag_logit[2]` (1,100/1,100 4-GPU stress verified); larger batches fall back cleanly |
-| **Decode Seam Fusion** | `kernels/hopper_verify_seam_v1.cu` | **Partial ON** | L39 tail collapse+RMSNorm, `dflash_prep`, and `engram_hash` are active; 2 additional compiled bit-exact kernels (`fused_multi_group_decode_meta`, `prepare_target_step_fused`) are ready in the `.so` and pending overlay wiring |
-| **Streaming MXFP8 GEMV & SparseMLA** | `kernels/hopper_mxfp8_gemv_prod.cu`, `kernels/hopper_sparse_mla_fused.cu`, `kernels/hopper_sparse_mla_merge.cu` | **ON** | Streaming MXFP8 GEMV V6, `wo_b` multicast publish, fused `q_kv_rmsnorm+v4_insert`, `wq_b+QRoPE`, fused `SwiGLU+w2` Shared Experts, PDL SparseMLA Merge |
+| **Decode Seam Fusion** | `kernels/hopper_verify_seam_v1.cu` | **ON** | Full seam fusion active: `prepare_target_step_fused`, `fused_multi_group_decode_meta` (replaces 12-stream `_forked_build` + unused DeepGEMM scheduler), L39 tail collapse+RMSNorm, `dflash_prep` (deferred `post_update`), `engram_hash`, and inline `num_drafted/verified` inside RS V3 |
+| **Streaming MXFP8 GEMV & SparseMLA** | `kernels/hopper_mxfp8_gemv_prod.cu`, `kernels/hopper_sparse_mla_fused.cu`, `kernels/hopper_sparse_mla_merge.cu` | **ON** | Zero-L2-pollution MXFP8 GEMV V7/Split-K4 (`wqa_wkv` N32 Split-K=4 + fused `q_kv_rmsnorm_v4_insert_splitk4_pdl`, rolling `PIPE=5` `wq_b+QRoPE` & `indexer.wq_b`, upfront 5-load `shared_w13`/`ctx_wkv`), V6 `wo_a` & `wo_b` multicast publish, fused `SwiGLU+w2` Shared Experts, PDL SparseMLA Merge |
 | **Prefill SP + MoE WGMMA + Misc** | `overlay/.../prefill_sp.py`, `kernels/hopper_prefill_moe_opt.cu`, `kernels/hopper_prefill_misc.cu` | **ON** | Sequence-parallel layers 0–19 (`1/TP` rows/rank), Humming-native RS-WGMMA MoE (`direct_reduce=True`), TMA mHC, in-place Q-RoPE + KV insert, row-sharded CR1 Indexer |
 | **Prefill SXM Comm** | `kernels/hopper_prefill_comm.cu`, `overlay/.../prefill_comm.py` | **OFF (default)** | Hardware gates (`bench/gate_4gpu_comm.py`) showed NCCL 2.30.7 NVLS already achieves `297–300 GB/s` (TP=4) and `319.5–323.2 GB/s` (TP=8), beating custom comm (`HOPPER_USE_SXM_PREFILL_COMM=1` opt-in) |
 | **Prefill FP8 Dense (`dg_fast`)** | `kernels/hopper_prefill_dg_fast.cu` | **OFF (default)** | Lock-free single-node CUDA Graph DeepGEMM dispatch (`HOPPER_PREFILL_FP8_DENSE=1` opt-in) |

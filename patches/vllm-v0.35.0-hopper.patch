@@ -1,7 +1,6 @@
-diff --git a/vllm/entrypoints/serve/middleware/authenticate.py b/vllm/entrypoints/serve/middleware/authenticate.py
-index e105a73..a1e4322 100644
---- a/vllm/entrypoints/serve/middleware/authenticate.py
-+++ b/vllm/entrypoints/serve/middleware/authenticate.py
+diff -ruN a/vllm/entrypoints/serve/middleware/authenticate.py b/vllm/entrypoints/serve/middleware/authenticate.py
+--- a/vllm/entrypoints/serve/middleware/authenticate.py	2026-12-21 11:01:22.659769582 +0000
++++ b/vllm/entrypoints/serve/middleware/authenticate.py	2026-12-21 11:01:22.656767102 +0000
 @@ -1,5 +1,7 @@
  # SPDX-License-Identifier: Apache-2.0
  # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
@@ -10,7 +9,7 @@ index e105a73..a1e4322 100644
  import hashlib
  import secrets
  from collections.abc import Awaitable
-@@ -14,51 +16,66 @@ GUARDED_PREFIX = ("/v1", "/v2", "/inference", "/cohere")
+@@ -14,51 +16,66 @@
  
  class AuthenticationMiddleware:
      """Pure ASGI middleware that authenticates each request by checking
@@ -100,11 +99,9 @@ index e105a73..a1e4322 100644
 +                )
              return response(scope, receive, send)
          return self.app(scope, receive, send)
-diff --git a/b/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py b/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py
-new file mode 100644
-index 0000000..3692bb9
---- /dev/null
-+++ b/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py
+diff -ruN a/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py b/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py
+--- a/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/entrypoints/serve/middleware/deepseek_search_proxy.py	2026-12-21 11:01:22.662846526 +0000
 @@ -0,0 +1,276 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# Pure ASGI proxy that forwards Anthropic server-side web_search/web_fetch
@@ -382,11 +379,10 @@ index 0000000..3692bb9
 +            _make_replay_receive(cleaned_body, receive),
 +            send,
 +        )
-diff --git a/vllm/model_executor/model_loader/weight_utils.py b/vllm/model_executor/model_loader/weight_utils.py
-index f79dca7..01a6edc 100644
---- a/vllm/model_executor/model_loader/weight_utils.py
-+++ b/vllm/model_executor/model_loader/weight_utils.py
-@@ -867,7 +867,7 @@ def drop_checkpoint_cache(
+diff -ruN a/vllm/model_executor/model_loader/weight_utils.py b/vllm/model_executor/model_loader/weight_utils.py
+--- a/vllm/model_executor/model_loader/weight_utils.py	2026-12-21 11:01:22.668388797 +0000
++++ b/vllm/model_executor/model_loader/weight_utils.py	2026-12-21 11:01:22.665448721 +0000
+@@ -867,7 +867,7 @@
      revision: str | None = None,
      cache_dir: str | None = None,
  ) -> None:
@@ -395,10 +391,9 @@ index f79dca7..01a6edc 100644
          return
      checkpoint_dirs: list[Path] = []
      if os.path.isdir(model_name_or_path):
-diff --git a/vllm/models/deepseek_v41/attention.py b/vllm/models/deepseek_v41/attention.py
-index a5823da..d66c094 100644
---- a/vllm/models/deepseek_v41/attention.py
-+++ b/vllm/models/deepseek_v41/attention.py
+diff -ruN a/vllm/models/deepseek_v41/attention.py b/vllm/models/deepseek_v41/attention.py
+--- a/vllm/models/deepseek_v41/attention.py	2026-12-21 11:01:22.674336566 +0000
++++ b/vllm/models/deepseek_v41/attention.py	2026-12-21 11:01:22.670974303 +0000
 @@ -3,6 +3,7 @@
  """DeepseekV4 MLA Attention Layer"""
  
@@ -407,7 +402,7 @@ index a5823da..d66c094 100644
  from abc import ABC, abstractmethod
  from collections.abc import Callable
  from functools import cached_property
-@@ -923,6 +924,32 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
+@@ -923,6 +924,32 @@
                  self.eps,
              )
              return qr_quant, None, kv
@@ -440,7 +435,7 @@ index a5823da..d66c094 100644
          qr, kv = fused_q_kv_rmsnorm(
              qr,
              kv,
-@@ -1217,6 +1244,48 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
+@@ -1217,6 +1244,48 @@
                  and q.shape[0] >= _Q_PAD_COPY_MIN_TOKENS
                  and not torch.cuda.is_current_stream_capturing()
              )
@@ -489,11 +484,10 @@ index a5823da..d66c094 100644
              q_padded = torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
                  q,
                  kv,
-diff --git a/vllm/models/deepseek_v41/common/ops/cache_utils.py b/vllm/models/deepseek_v41/common/ops/cache_utils.py
-index 87d2142..3ed7851 100644
---- a/vllm/models/deepseek_v41/common/ops/cache_utils.py
-+++ b/vllm/models/deepseek_v41/common/ops/cache_utils.py
-@@ -834,6 +834,35 @@ def combine_topk_swa_indices(
+diff -ruN a/vllm/models/deepseek_v41/common/ops/cache_utils.py b/vllm/models/deepseek_v41/common/ops/cache_utils.py
+--- a/vllm/models/deepseek_v41/common/ops/cache_utils.py	2026-12-21 11:01:22.680247290 +0000
++++ b/vllm/models/deepseek_v41/common/ops/cache_utils.py	2026-12-21 11:01:22.677278102 +0000
+@@ -834,6 +834,35 @@
      N: int,
      out: tuple[torch.Tensor, torch.Tensor] | None = None,
  ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -529,11 +523,10 @@ index 87d2142..3ed7851 100644
      num_tokens = topk_indices.shape[0]
      # The width is fixed per model so the caller-provided workspace stays
      # valid on every batch.
-diff --git a/vllm/models/deepseek_v41/decoder_replay_layers.py b/vllm/models/deepseek_v41/decoder_replay_layers.py
-index 57110ab..e72e951 100644
---- a/vllm/models/deepseek_v41/decoder_replay_layers.py
-+++ b/vllm/models/deepseek_v41/decoder_replay_layers.py
-@@ -75,6 +75,12 @@ class DecoderReplayLayers:
+diff -ruN a/vllm/models/deepseek_v41/decoder_replay_layers.py b/vllm/models/deepseek_v41/decoder_replay_layers.py
+--- a/vllm/models/deepseek_v41/decoder_replay_layers.py	2026-12-21 11:01:22.685987202 +0000
++++ b/vllm/models/deepseek_v41/decoder_replay_layers.py	2026-12-21 11:01:22.683089369 +0000
+@@ -75,6 +75,12 @@
      def __call__(
          self, hidden_states: torch.Tensor | MoEOutput, *states: torch.Tensor | None
      ) -> tuple[torch.Tensor, ...]:
@@ -546,11 +539,10 @@ index 57110ab..e72e951 100644
          if self.uses_replay_batch():
              # Outside the break, so a PIECEWISE graph captures it.
              self.write_batch_kv(hidden_states, *states)
-diff --git a/vllm/models/deepseek_v41/nvidia/dspark.py b/vllm/models/deepseek_v41/nvidia/dspark.py
-index 925c976..9160516 100644
---- a/vllm/models/deepseek_v41/nvidia/dspark.py
-+++ b/vllm/models/deepseek_v41/nvidia/dspark.py
-@@ -159,6 +159,17 @@ class DSparkDeepseekV4Model(nn.Module):
+diff -ruN a/vllm/models/deepseek_v41/nvidia/dspark.py b/vllm/models/deepseek_v41/nvidia/dspark.py
+--- a/vllm/models/deepseek_v41/nvidia/dspark.py	2026-12-21 11:01:22.691763448 +0000
++++ b/vllm/models/deepseek_v41/nvidia/dspark.py	2026-12-21 11:01:22.688854251 +0000
+@@ -159,6 +159,17 @@
              and not self.use_sequence_parallel
              and (ampere_all_reduce_ready() or mhc_all_reduce_ready())
          )
@@ -568,7 +560,7 @@ index 925c976..9160516 100644
          self.layers = nn.ModuleList(
              [
                  DeepseekV4DecoderLayer(
-@@ -228,12 +239,47 @@ class DSparkDeepseekV4Model(nn.Module):
+@@ -228,12 +239,47 @@
              x = boundary_all_reduce(x)
          return x
  
@@ -618,7 +610,7 @@ index 925c976..9160516 100644
  
      @torch.inference_mode()
      def precompute_and_store_context_kv(
-@@ -254,12 +300,123 @@ class DSparkDeepseekV4Model(nn.Module):
+@@ -254,12 +300,123 @@
          place draft layers in different groups). `None` (or a `None` entry)
          runs the projection to reserve workspace but writes nothing (profiling).
          """
@@ -651,7 +643,7 @@ index 925c976..9160516 100644
 +                sm is not None and sm.dtype == torch.int64 and sm.is_contiguous()
 +                for sm in context_slot_mappings
 +            )
-         ):
++        ):
 +            a0, a1, a2 = (
 +                self.layers[0].attn,
 +                self.layers[1].attn,
@@ -713,7 +705,7 @@ index 925c976..9160516 100644
 +            and context_slot_mappings is not None
 +            and len(self.layers) == 3
 +            and all(sm is not None for sm in context_slot_mappings)
-+        ):
+         ):
 +            s1, s2, ev_start, ev1, ev2 = self._hopper_ctx_kv_streams
 +            cur = torch.cuda.current_stream(main_x.device)
 +            ev_start.record(cur)
@@ -744,7 +736,7 @@ index 925c976..9160516 100644
              slot_mapping = (
                  None if context_slot_mappings is None else context_slot_mappings[i]
              )
-@@ -269,6 +426,52 @@ class DSparkDeepseekV4Model(nn.Module):
+@@ -269,6 +426,52 @@
                  continue
              _insert_context_kv(attn, kv, context_positions, slot_mapping)
  
@@ -797,7 +789,7 @@ index 925c976..9160516 100644
      def forward(
          self,
          input_ids: torch.Tensor,
-@@ -277,6 +480,101 @@ class DSparkDeepseekV4Model(nn.Module):
+@@ -277,6 +480,101 @@
          decode_step: "DecodeStep | None" = None,
      ) -> torch.Tensor:
          if inputs_embeds is None:
@@ -899,7 +891,7 @@ index 925c976..9160516 100644
              inputs_embeds = self.embed_input_ids(input_ids)
          full_num_tokens = positions.shape[0]
          if self.use_sequence_parallel:
-@@ -302,27 +600,94 @@ class DSparkDeepseekV4Model(nn.Module):
+@@ -302,27 +600,94 @@
              hidden_states = decode_step.run(hidden_states, positions, input_ids)
              assert isinstance(hidden_states, torch.Tensor)
              return hidden_states
@@ -1005,7 +997,7 @@ index 925c976..9160516 100644
          hidden_states = hc_collapse_triton(hidden_states, pre_mix)
          if self.use_sequence_parallel:
              hidden_states = sp_all_gather(hidden_states)[:full_num_tokens]
-@@ -439,6 +804,78 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
+@@ -439,6 +804,78 @@
  
          self.set_moe_parameters()
  
@@ -1084,7 +1076,7 @@ index 925c976..9160516 100644
      def set_moe_parameters(self) -> None:
          collect_moe_layers(
              self,
-@@ -471,8 +908,10 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
+@@ -471,8 +908,10 @@
      def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
          return self.model.embed_input_ids(input_ids)
  
@@ -1097,7 +1089,7 @@ index 925c976..9160516 100644
  
      def get_draft_kv_cache_layer_names(self) -> list[str]:
          # DSV4 MLA path: each draft layer's sliding-window cache is a separate
-@@ -489,6 +928,52 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
+@@ -489,6 +928,52 @@
              context_states, context_positions, context_slot_mappings
          )
  
@@ -1150,11 +1142,9 @@ index 925c976..9160516 100644
      def forward(
          self,
          input_ids: torch.Tensor,
-diff --git a/b/vllm/models/deepseek_v41/nvidia/hopper_mega.py b/vllm/models/deepseek_v41/nvidia/hopper_mega.py
-new file mode 100644
-index 0000000..446a92f
---- /dev/null
-+++ b/vllm/models/deepseek_v41/nvidia/hopper_mega.py
+diff -ruN a/vllm/models/deepseek_v41/nvidia/hopper_mega.py b/vllm/models/deepseek_v41/nvidia/hopper_mega.py
+--- a/vllm/models/deepseek_v41/nvidia/hopper_mega.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/models/deepseek_v41/nvidia/hopper_mega.py	2026-12-21 11:01:22.694658952 +0000
 @@ -0,0 +1,1439 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
@@ -2595,11 +2585,10 @@ index 0000000..446a92f
 +        eng = HopperDraft3LMegaEngine(model)
 +        model._hopper_draft_3l_engine = eng
 +    return eng
-diff --git a/vllm/models/deepseek_v41/nvidia/model.py b/vllm/models/deepseek_v41/nvidia/model.py
-index 238b5c8..c027a37 100644
---- a/vllm/models/deepseek_v41/nvidia/model.py
-+++ b/vllm/models/deepseek_v41/nvidia/model.py
-@@ -131,7 +131,15 @@ from .ops.mhc import (
+diff -ruN a/vllm/models/deepseek_v41/nvidia/model.py b/vllm/models/deepseek_v41/nvidia/model.py
+--- a/vllm/models/deepseek_v41/nvidia/model.py	2026-12-21 11:01:22.700532202 +0000
++++ b/vllm/models/deepseek_v41/nvidia/model.py	2026-12-21 11:01:22.697621647 +0000
+@@ -131,7 +131,15 @@
      use_ampere_mhc,
  )
  from .pipeline import PipelineBoundary, PipelineRelay, get_pipeline_boundaries
@@ -2616,7 +2605,7 @@ index 238b5c8..c027a37 100644
  from .specialized_decode import records_decode_metadata, specialized_decode_config
  from .specialized_decode.ampere import is_ampere
  from .specialized_decode.hopper import is_hopper
-@@ -172,6 +180,74 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
+@@ -172,6 +180,74 @@
              reduce_results=reduce_results,
              image_sentinel_lo=IMAGE_SENTINEL_BASE_ID,
          )
@@ -2691,7 +2680,7 @@ index 238b5c8..c027a37 100644
  
      def defer_finalize(self) -> None:
          """Leave the routed top-k reduction to the next fused all-reduce + mHC.
-@@ -184,13 +260,15 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
+@@ -184,13 +260,15 @@
          experts_cls = getattr(
              self.experts.routed_experts.quant_method, "experts_cls", None
          )
@@ -2713,7 +2702,7 @@ index 238b5c8..c027a37 100644
              and self.experts.routed_scaling_factor == 1.0
          ):
              max_num_tokens = mhc_all_reduce_max_tokens()
-@@ -208,10 +286,541 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
+@@ -208,10 +286,672 @@
              and self.experts.moe_config.should_defer_moe_finalize(num_tokens)
          )
  
@@ -2801,6 +2790,8 @@ index 238b5c8..c027a37 100644
 +            )
 +            _scales_ok = True
 +        elif _is_humming:
++            from .quantization import _hopper_unpack_humming_scale2
++
 +            _is_tp4_moe = (
 +                routed_layer.w13_weight.shape == (num_e, 80, 10240)
 +                and routed_layer.w2_weight.shape == (num_e, 10, 40960)
@@ -2809,15 +2800,15 @@ index 238b5c8..c027a37 100644
 +                routed_layer.w13_weight.shape == (num_e, 80, 6144)
 +                and routed_layer.w2_weight.shape == (num_e, 6, 40960)
 +            )
++            _n_inter_chk = 576 if _is_tp4_moe else 320
++            _g1_f32 = _hopper_unpack_humming_scale2(
++                exp, "g1_alphas", num_e, 2 * _n_inter_chk
++            )
++            _g2_f32 = _hopper_unpack_humming_scale2(exp, "g2_alphas", num_e, 5120)
 +            _scales_ok = (
-+                exp.g1_alphas is not None
-+                and exp.g2_alphas is not None
-+                and exp.g1_alphas.dtype == torch.float32
-+                and exp.g2_alphas.dtype == torch.float32
-+                and exp.g1_alphas.shape == (num_e,)
-+                and exp.g2_alphas.shape == (num_e,)
-+                and exp.g1_alphas.is_contiguous()
-+                and exp.g2_alphas.is_contiguous()
++                _g1_f32 is not None
++                and _g2_f32 is not None
++                and (moe_ext is moe_v4_ext or (_g1_f32.ndim == 1 and _g2_f32.ndim == 1))
 +            )
 +        else:
 +            return None
@@ -2857,6 +2848,18 @@ index 238b5c8..c027a37 100644
 +
 +        # Split Router V6 (0 atomics, 96-CTA Target 1-wave w/ 32-CTA mHC V3) or V5 fallback:
 +        # launch shared_experts.maybe_forward_async BETWEEN router_gemm and router_topk_route!
++        # Separate prescale_x_pack lets w13 run PREFETCH_BEFORE_WAIT=true (preloading W13 scales/weights
++        # during prescale -> -11 us/step faster live than folded prescale with PREFETCH=false).
++        # Keep folded prescale opt-in via HOPPER_USE_FOLD_PRESCALE=1.
++        fold_prescale = (
++            use_router_v6
++            and _is_humming
++            and moe_ext is moe_v4_ext
++            and num_routes > 12
++            and os.environ.get("HOPPER_USE_FOLD_PRESCALE") == "1"
++            and not os.environ.get("HOPPER_NO_FOLD_PRESCALE")
++            and hasattr(router_v6_ext, "router_topk_route_prescale_v6")
++        )
 +        if use_router_v6:
 +            assert router_v6_ext is not None and w_pack_v6 is not None
 +            v6_partials = _hopper_router_v6_scratch(dev.index)
@@ -2874,22 +2877,42 @@ index 238b5c8..c027a37 100644
 +                shared_overlapping = self.experts._shared_experts.maybe_forward_async(
 +                    hidden_states
 +                )
-+            router_v6_ext.router_topk_route_v6(
-+                v6_partials,
-+                self.gate.e_score_correction_bias.data,
-+                bias_vl.data if use_vl else None,
-+                input_ids if use_vl else None,
-+                is_padding,
-+                topk_weights,
-+                topk_ids,
-+                route_idx,
-+                route_buf,
-+                m,
-+                float(self.routed_scaling_factor),
-+                int(self.image_sentinel_lo) if use_vl else 0,
-+                gemm_splits,
-+                stream_ptr,
-+            )
++            if fold_prescale:
++                router_v6_ext.router_topk_route_prescale_v6(
++                    v6_partials,
++                    self.gate.e_score_correction_bias.data,
++                    bias_vl.data if use_vl else None,
++                    input_ids if use_vl else None,
++                    is_padding,
++                    topk_weights,
++                    topk_ids,
++                    route_idx,
++                    route_buf,
++                    hidden_states,
++                    out_permuted,
++                    m,
++                    float(self.routed_scaling_factor),
++                    int(self.image_sentinel_lo) if use_vl else 0,
++                    gemm_splits,
++                    stream_ptr,
++                )
++            else:
++                router_v6_ext.router_topk_route_v6(
++                    v6_partials,
++                    self.gate.e_score_correction_bias.data,
++                    bias_vl.data if use_vl else None,
++                    input_ids if use_vl else None,
++                    is_padding,
++                    topk_weights,
++                    topk_ids,
++                    route_idx,
++                    route_buf,
++                    m,
++                    float(self.routed_scaling_factor),
++                    int(self.image_sentinel_lo) if use_vl else 0,
++                    gemm_splits,
++                    stream_ptr,
++                )
 +        else:
 +            gemm_splits, gemm_wk = (5, 8) if is_target_moe else (10, 4)
 +            router_ext.router_gemm_v5(
@@ -2928,13 +2951,19 @@ index 238b5c8..c027a37 100644
 +                stream_ptr,
 +            )
 +        clamp_val = float(self.swiglu_limit) if self.swiglu_limit is not None else 0.0
-+        pub_ctx = None if defer else getattr(self, "_hopper_publish_ctx", None)
++        pub_ctx = (
++            getattr(self, "_hopper_target_pub_ctx", None)
++            if defer
++            else getattr(self, "_hopper_publish_ctx", None)
++        )
 +        pub_target = None
++        pub_mhc_stream = pub_ctx[0] if pub_ctx is not None else None
 +        if (
 +            pub_ctx is not None
 +            and not os.environ.get("HOPPER_NO_PUB")
-+            and not self.reduce_results
++            and (defer or not self.reduce_results)
 +            and hasattr(moe_ext, "mxfp4_moe_finalize_publish")
++            and (not defer or (_is_humming and hasattr(moe_ext, "mxfp4_moe_humming_w13_prero")))
 +        ):
 +            from .ops.mhc import (
 +                PublishedAttentionOutput,
@@ -2947,10 +2976,11 @@ index 238b5c8..c027a37 100644
 +
 +        if defer:
 +            logger.info_once(
-+                "DeepSeek-V4.1 Hopper MoE: Fused Router %s + Pre-routed %s MXFP4 MoE active (deferred, n_inter=%d)",
++                "DeepSeek-V4.1 Hopper MoE: Fused Router %s + Pre-routed %s MXFP4 MoE active (deferred, n_inter=%d, pub=%s)",
 +                "V6" if use_router_v6 else "V5",
 +                "Humming-V4" if (_is_humming and moe_ext is moe_v4_ext) else ("Humming-V3" if _is_humming else "Marlin"),
 +                n_inter,
++                pub_target is not None,
 +            )
 +        else:
 +            logger.info_once(
@@ -2962,23 +2992,109 @@ index 238b5c8..c027a37 100644
 +                n_inter,
 +                pub_target is not None,
 +            )
-+        if _is_humming:
-+            moe_ext.mxfp4_moe_humming_deferred_prero(
++        # Split W13 / SwiGLU+W2 + direct multicast publish path (Target 37L & Draft 2L):
++        # Join shared_stream & mhc_stream right after W13 (both finished ~20-30 us earlier -> 0 stall!)
++        # so swiglu_pack -> w2 -> finalize_topk_publish -> LamportMHC stays 100% PDL-unbroken!
++        if (
++            pub_target is not None
++            and _is_humming
++            and hasattr(moe_ext, "mxfp4_moe_humming_w13_prero")
++            and hasattr(moe_ext, "mxfp4_moe_humming_swiglu_w2_prero")
++        ):
++            from .ops.mhc import PublishedAttentionOutput
++
++            moe_ext.mxfp4_moe_humming_w13_prero(
 +                hidden_states,
 +                routed_layer.w13_weight,
-+                routed_layer.w2_weight,
 +                exp.w1_scale,
++                _g1_f32,
++                route_buf,
++                inter13_splits,
++                out_permuted,
++                num_routes,
++                stream_ptr,
++                fold_prescale,
++            )
++            if shared_overlapping:
++                self.experts._shared_experts.wait()
++                shared_output = self.experts._shared_experts.output
++            elif self.shared_experts is not None:
++                shared_output = self.shared_experts(hidden_states)
++            else:
++                shared_output = None
++            if pub_mhc_stream is not None:
++                torch.cuda.current_stream(dev).wait_stream(pub_mhc_stream)
++            moe_ext.mxfp4_moe_humming_swiglu_w2_prero(
++                routed_layer.w2_weight,
 +                exp.w2_scale,
-+                exp.g1_alphas,
-+                exp.g2_alphas,
++                _g2_f32,
 +                route_buf,
 +                inter13_splits,
 +                inter_out,
 +                out_permuted,
++                n_inter,
 +                num_routes,
 +                clamp_val,
 +                stream_ptr,
 +            )
++            logger.info_once(
++                "DeepSeek-V4.1 Hopper MoE: unbroken PDL swiglu->w2->finalize_publish->LamportMHC active (E=%d, K=%d)",
++                num_e,
++                top_k,
++            )
++            moe_ext.mxfp4_moe_finalize_publish(
++                out_permuted,
++                topk_weights,
++                shared_output,
++                pub_target._stage_state,
++                int(pub_target._multicast),
++                int(pub_target.tp),
++                int(pub_target.rank),
++                int(pub_target.capacity),
++                1,
++                m,
++                top_k,
++                5120,
++                stream_ptr,
++            )
++            return PublishedAttentionOutput(m)
++
++        if _is_humming:
++            if moe_ext is moe_v4_ext:
++                moe_ext.mxfp4_moe_humming_deferred_prero(
++                    hidden_states,
++                    routed_layer.w13_weight,
++                    routed_layer.w2_weight,
++                    exp.w1_scale,
++                    exp.w2_scale,
++                    _g1_f32,
++                    _g2_f32,
++                    route_buf,
++                    inter13_splits,
++                    inter_out,
++                    out_permuted,
++                    num_routes,
++                    clamp_val,
++                    stream_ptr,
++                    fold_prescale,
++                )
++            else:
++                moe_ext.mxfp4_moe_humming_deferred_prero(
++                    hidden_states,
++                    routed_layer.w13_weight,
++                    routed_layer.w2_weight,
++                    exp.w1_scale,
++                    exp.w2_scale,
++                    _g1_f32,
++                    _g2_f32,
++                    route_buf,
++                    inter13_splits,
++                    inter_out,
++                    out_permuted,
++                    num_routes,
++                    clamp_val,
++                    stream_ptr,
++                )
 +        else:
 +            moe_ext.mxfp4_moe_deferred_prero(
 +                hidden_states,
@@ -3017,6 +3133,8 @@ index 238b5c8..c027a37 100644
 +        if pub_target is not None:
 +            from .ops.mhc import PublishedAttentionOutput
 +
++            if pub_mhc_stream is not None:
++                torch.cuda.current_stream(dev).wait_stream(pub_mhc_stream)
 +            logger.info_once(
 +                "DeepSeek-V4.1 Hopper Draft MoE: fused finalize_topk + add + AllReduceMHC multicast publish active"
 +            )
@@ -3055,8 +3173,8 @@ index 238b5c8..c027a37 100644
 +                    routed_layer.w2_weight,
 +                    exp.w1_scale,
 +                    exp.w2_scale,
-+                    exp.g1_alphas,
-+                    exp.g2_alphas,
++                    _g1_f32,
++                    _g2_f32,
 +                    topk_weights,
 +                    route_buf,
 +                    inter13_splits,
@@ -3250,12 +3368,14 @@ index 238b5c8..c027a37 100644
          """`forward` with the routed top-k reduction and all-reduce left open."""
 +        fast = self._try_hopper_fused_moe(hidden_states, input_ids, defer=True)
 +        if fast is not None:
-+            assert isinstance(fast, MoEOutput)
-+            return fast
++            from .ops.mhc import PublishedAttentionOutput
++
++            assert isinstance(fast, (MoEOutput, PublishedAttentionOutput))
++            return fast  # type: ignore[return-value]
          # The runner's custom op returns tensors only, so run its body directly.
          shared_output, routed = _unpack(
              self.experts._forward_impl(
-@@ -580,14 +1189,47 @@ class DeepseekV4DecoderLayer(nn.Module):
+@@ -580,14 +1320,47 @@
              self.register_buffer(name, weight, persistent=False)
  
      def process_weights_after_loading(self) -> None:
@@ -3311,7 +3431,7 @@ index 238b5c8..c027a37 100644
  
      def forward(
          self,
-@@ -603,6 +1245,8 @@ class DeepseekV4DecoderLayer(nn.Module):
+@@ -603,6 +1376,8 @@
          *,
          capture_previous_aux: bool = False,
          mega_gate_metadata: MegaGateRoutingMetadata | None = None,
@@ -3320,7 +3440,7 @@ index 238b5c8..c027a37 100644
      ) -> tuple[
          torch.Tensor | MoEOutput,
          torch.Tensor,
-@@ -640,7 +1284,11 @@ class DeepseekV4DecoderLayer(nn.Module):
+@@ -640,7 +1415,11 @@
                  # First layer: the stream is the embedding broadcast to hc
                  # copies and the identity pre-mix selects copy 0.
                  assert self.hc_attn_fn_broadcast is not None
@@ -3333,7 +3453,7 @@ index 238b5c8..c027a37 100644
                  post_mix, res_mix, x, attn_pre = mhc_pre(
                      residual,
                      self.hc_attn_fn_broadcast,
-@@ -688,12 +1336,42 @@ class DeepseekV4DecoderLayer(nn.Module):
+@@ -688,12 +1467,42 @@
                  x = boundary_all_reduce(x)
              previous_post = mhc_post_tilelang(x, residual, post_mix, res_mix)
              if capture_previous_aux:
@@ -3382,7 +3502,7 @@ index 238b5c8..c027a37 100644
              del previous_post
              post_mix, res_mix, x, attn_pre = mhc_pre(
                  residual,
-@@ -739,13 +1417,28 @@ class DeepseekV4DecoderLayer(nn.Module):
+@@ -739,13 +1548,28 @@
          if self.use_sequence_parallel:
              x = sp_all_gather(x)[: positions.shape[0]]
  
@@ -3413,7 +3533,40 @@ index 238b5c8..c027a37 100644
              torch.cuda.current_stream().wait_stream(mhc_stream)
          residual, post_mix, res_mix, x, ffn_pre, _ = mhc_shifted_post_pre(
              x,
-@@ -1159,6 +1852,14 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -767,12 +1591,26 @@
+             reduce_results=self.fuse_mhc_all_reduce,
+             boundary_weight=self.hc_ffn_boundary_weight,
+         )
+-        if self.fuse_mhc_all_reduce and self.ffn.defers_finalize(x.shape[0]):
+-            # The next layer's first boundary finalizes it with the all-reduce.
+-            x = self.ffn.forward_unfinalized(x, input_ids)
+-        else:
+-            x = self.ffn(x, input_ids, mega_gate_metadata)
+-        if mhc_stream is not None:
++        can_pub_ffn = (
++            self.fuse_mhc_all_reduce
++            and self.ffn.defers_finalize(x.shape[0])
++            and mhc_stream is not None
++            and not os.environ.get("HOPPER_NO_PUB")
++            and os.environ.get("HOPPER_USE_TARGET_MOE_PUB") == "1"
++        )
++        if can_pub_ffn:
++            self.ffn._hopper_target_pub_ctx = (mhc_stream,)
++        try:
++            if self.fuse_mhc_all_reduce and self.ffn.defers_finalize(x.shape[0]):
++                # The next layer's first boundary finalizes it with the all-reduce
++                # (or collects the multicast publish directly via PDL).
++                x = self.ffn.forward_unfinalized(x, input_ids)
++            else:
++                x = self.ffn(x, input_ids, mega_gate_metadata)
++        finally:
++            if can_pub_ffn:
++                self.ffn._hopper_target_pub_ctx = None
++        if mhc_stream is not None and not isinstance(x, PublishedAttentionOutput):
+             torch.cuda.current_stream().wait_stream(mhc_stream)
+         return x, residual, post_mix, res_mix, ffn_pre, previous_aux
+ 
+@@ -1159,6 +1997,14 @@
              self._mtp_hidden_buffer = None
  
      def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -3428,7 +3581,7 @@ index 238b5c8..c027a37 100644
          x = self.embed_tokens(input_ids)
          if not self.embed_tokens.reduce_results:
              x = boundary_all_reduce(x)
-@@ -1205,12 +1906,19 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1205,12 +2051,19 @@
          lookback_token_ids: torch.Tensor | None = None,
          decode_step: "DecodeStep | None" = None,
      ) -> torch.Tensor | IntermediateTensors:
@@ -3451,7 +3604,7 @@ index 238b5c8..c027a37 100644
          )
          streams: torch.Tensor | None = None
          if get_pp_group().is_first_rank:
-@@ -1256,20 +1964,50 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1256,20 +2109,50 @@
                  # Image-span tokens are dead: they break n-grams (hash op
                  # takes True=dead) and their gate is zeroed (Engram.forward
                  # takes True=keep).
@@ -3511,7 +3664,7 @@ index 238b5c8..c027a37 100644
              else:
                  # DP-sharded lookups are collective, so a replica skipping the
                  # hash still has to reach them; the memory profile also has to
-@@ -1290,6 +2028,49 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1290,6 +2173,49 @@
                              engram.prepare_embeddings(
                                  gathered_hashes[:, engram.layer_hash_index]
                              )
@@ -3561,7 +3714,7 @@ index 238b5c8..c027a37 100644
  
          full_num_tokens = positions.shape[0]
          if self.use_sequence_parallel:
-@@ -1319,6 +2100,57 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1319,6 +2245,57 @@
                  streams=streams,
              )
  
@@ -3619,7 +3772,7 @@ index 238b5c8..c027a37 100644
          residual, post_mix, res_mix = None, None, None
          pre_mix: torch.Tensor | None = None
          if not get_pp_group().is_first_rank:
-@@ -1339,9 +2171,68 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1339,9 +2316,68 @@
              aux_hidden_by_layer,
              engram_hashes,
              engram_mask,
@@ -3689,7 +3842,7 @@ index 238b5c8..c027a37 100644
              hidden_states, pre_mix, *late_aux = self.decoder_replay_layers(
                  hidden_states,
                  positions,
-@@ -1353,6 +2244,38 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1353,6 +2389,38 @@
                  res_mix,
                  residual,
              )
@@ -3728,7 +3881,7 @@ index 238b5c8..c027a37 100644
          else:
              hidden_states = self._collapse(
                  hidden_states,
-@@ -1402,9 +2325,48 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1402,9 +2470,48 @@
          # Collapse the hc copies with the pre-mix from the last layer's FFN
          # mixes — the mix the reference applies via
          # ``last_layer.hc_pre(h, pre_mix)`` (v4.1 has no learned hc_head).
@@ -3780,7 +3933,7 @@ index 238b5c8..c027a37 100644
          if self.use_sequence_parallel and self._mtp_hidden_buffer is None:
              # Without MTP, gather only the collapsed and normalized hidden states.
              hidden_states = sp_all_gather(hidden_states)[:full_num_tokens]
-@@ -1439,6 +2401,9 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1439,6 +2546,9 @@
          aux_hidden_by_layer: dict[int, torch.Tensor],
          engram_hashes: torch.Tensor | None = None,
          engram_mask: torch.Tensor | None = None,
@@ -3790,7 +3943,7 @@ index 238b5c8..c027a37 100644
      ) -> tuple[
          torch.Tensor | MoEOutput, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
      ]:
-@@ -1446,27 +2411,58 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1446,27 +2556,58 @@
          # hidden states are read back from there instead of recomputed.
          full_num_tokens = positions.shape[0]
          mega_gate_metadata = self._mega_gate_metadata(input_ids)
@@ -3869,7 +4022,7 @@ index 238b5c8..c027a37 100644
          assert residual is not None and post_mix is not None
          assert res_mix is not None and pre_mix is not None
          return hidden_states, residual, post_mix, res_mix, pre_mix
-@@ -1789,6 +2785,21 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
+@@ -1789,6 +2930,21 @@
                  layer.hc_attn_fn_broadcast = broadcast
              else:
                  layer.hc_attn_fn_broadcast.copy_(broadcast)
@@ -3891,7 +4044,7 @@ index 238b5c8..c027a37 100644
  
  
  def _linear_scale_param_name(vllm_config: VllmConfig, expert_dtype: str) -> str:
-@@ -1964,7 +2975,46 @@ class DeepseekV41LLMForCausalLM(
+@@ -1964,7 +3120,46 @@
      def compute_logits_local(
          self,
          hidden_states: torch.Tensor,
@@ -3938,10 +4091,9 @@ index 238b5c8..c027a37 100644
          return self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
  
      def build_specialized_decode(self) -> "SpecializedDecode":
-diff --git a/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py b/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py
-index a7b64cf..fc0de1c 100644
---- a/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py
-+++ b/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py
+diff -ruN a/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py b/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py
+--- a/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py	2026-12-21 11:01:22.706387507 +0000
++++ b/vllm/models/deepseek_v41/nvidia/ops/candidate_indexer.py	2026-12-21 11:01:22.703487259 +0000
 @@ -3,6 +3,7 @@
  """DSV4.1 candidate-only prefill and decode over the paged indexer cache."""
  
@@ -3950,7 +4102,7 @@ index a7b64cf..fc0de1c 100644
  from typing import Any
  
  import cutlass
-@@ -345,7 +346,88 @@ class CandidateIndexer(SparseAttnIndexer):
+@@ -345,7 +346,88 @@
          assert isinstance(metadata, CandidateIndexerMetadata)
          if metadata.candidate is None:
              return super().forward_cuda(hidden_states, q_quant, k, weights)
@@ -4040,11 +4192,10 @@ index a7b64cf..fc0de1c 100644
          self._forward_candidates(q_quant, weights, metadata.candidate)
          return self.topk_indices_buffer
  
-diff --git a/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py b/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py
-index ce43312..f125553 100644
---- a/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py
-+++ b/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py
-@@ -1217,8 +1217,8 @@ class AllReduceMHC:
+diff -ruN a/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py b/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py
+--- a/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py	2026-12-21 11:01:22.712913160 +0000
++++ b/vllm/models/deepseek_v41/nvidia/ops/cute_dsl/all_reduce_mhc.py	2026-12-21 11:01:22.709308637 +0000
+@@ -1217,8 +1217,8 @@
          self.top_k = top_k
          self.quantize_layer_input = quantize_layer_input
          self.residual_only = residual_only
@@ -4055,7 +4206,7 @@ index ce43312..f125553 100644
          device = torch.device(device)
  
          # FlashInfer's LL_ALL_REDUCE_GB300_TP{4,8}_H5120 and
-@@ -1569,6 +1569,24 @@ class AllReduceMHC:
+@@ -1569,6 +1569,24 @@
          )
          return self._collect(consumer, residual, post, comb, norm_eps, m, bt)
  
@@ -4080,11 +4231,10 @@ index ce43312..f125553 100644
      def finalize(
          self,
          gemm2_permuted: torch.Tensor,
-diff --git a/vllm/models/deepseek_v41/nvidia/ops/mhc.py b/vllm/models/deepseek_v41/nvidia/ops/mhc.py
-index aef8446..83f5857 100644
---- a/vllm/models/deepseek_v41/nvidia/ops/mhc.py
-+++ b/vllm/models/deepseek_v41/nvidia/ops/mhc.py
-@@ -48,6 +48,27 @@ _all_reduce_mhc: "AllReduceMHC | None" = None
+diff -ruN a/vllm/models/deepseek_v41/nvidia/ops/mhc.py b/vllm/models/deepseek_v41/nvidia/ops/mhc.py
+--- a/vllm/models/deepseek_v41/nvidia/ops/mhc.py	2026-12-21 11:01:22.718791960 +0000
++++ b/vllm/models/deepseek_v41/nvidia/ops/mhc.py	2026-12-21 11:01:22.715763373 +0000
+@@ -48,6 +48,27 @@
  _ampere_all_reduce: "AmpereAllReduce | None" = None
  
  
@@ -4112,7 +4262,7 @@ index aef8446..83f5857 100644
  def supports_mhc_overlap(vllm_config: VllmConfig) -> bool:
      """Check kernel requirements and safety of sharing the coefficient stream."""
      config = vllm_config.model_config.hf_config
-@@ -76,7 +97,7 @@ SM90_MHC_MAX_TOKENS = 48
+@@ -76,7 +97,7 @@
  # ranks' rows (MNNVL_ONE_SHOT_THRESHOLD): 12 rows of DSV4.1 at TP8. On H100 at
  # TP8 with five draft tokens the fused boundary takes 2.5% off a decode step
  # at 6 rows, and is 1.2% and 3.0% slower than the two-shot one at 24 and 48.
@@ -4121,7 +4271,7 @@ index aef8446..83f5857 100644
  
  
  @cache
-@@ -317,13 +338,13 @@ def supports_mhc_all_reduce(vllm_config: VllmConfig) -> bool:
+@@ -317,13 +338,13 @@
      parallel = vllm_config.parallel_config
      config = vllm_config.model_config.hf_config
      if current_platform.is_device_capability(90):
@@ -4138,7 +4288,7 @@ index aef8446..83f5857 100644
          or parallel.enable_expert_parallel
          or config.hidden_size != 5120
          or config.hc_mult != 4
-@@ -586,7 +607,7 @@ def mhc_shifted_post_pre(
+@@ -586,7 +607,7 @@
          _ampere_mhc(residual, norm_weight)
          and _all_reduce_mhc is not None
          and (
@@ -4147,7 +4297,7 @@ index aef8446..83f5857 100644
              or (
                  reduce_results
                  and stream is not None
-@@ -618,6 +639,16 @@ def mhc_shifted_post_pre(
+@@ -618,6 +639,16 @@
                  norm_weight,
                  norm_eps,
              )
@@ -4164,7 +4314,7 @@ index aef8446..83f5857 100644
          else:
              residual, layer_input = _all_reduce_mhc(
                  x.contiguous(),
-@@ -644,11 +675,39 @@ def mhc_shifted_post_pre(
+@@ -644,11 +675,39 @@
              sinkhorn_repeat,
              stream=stream,
          )
@@ -4209,7 +4359,7 @@ index aef8446..83f5857 100644
          return residual, post.unsqueeze(-1), comb, layer_input, pre, aux
      if _ampere_mhc(residual, norm_weight) and (
          isinstance(x, torch.Tensor) or _ampere_all_reduce is not None
-@@ -849,6 +908,61 @@ def mhc_shifted_post_pre(
+@@ -849,6 +908,61 @@
              outputs = mhc_shifted_post_pre_deep_gemm(*args)
          return *outputs, x.new_empty(0, x.shape[1])
  
@@ -4271,10 +4421,9 @@ index aef8446..83f5857 100644
      return mhc_fused_post_pre_delayed_tilelang(
          x,
          residual,
-diff --git a/vllm/models/deepseek_v41/nvidia/ops/o_proj.py b/vllm/models/deepseek_v41/nvidia/ops/o_proj.py
-index 66e541f..e6aebf3 100644
---- a/vllm/models/deepseek_v41/nvidia/ops/o_proj.py
-+++ b/vllm/models/deepseek_v41/nvidia/ops/o_proj.py
+diff -ruN a/vllm/models/deepseek_v41/nvidia/ops/o_proj.py b/vllm/models/deepseek_v41/nvidia/ops/o_proj.py
+--- a/vllm/models/deepseek_v41/nvidia/ops/o_proj.py	2026-12-21 11:01:22.724341696 +0000
++++ b/vllm/models/deepseek_v41/nvidia/ops/o_proj.py	2026-12-21 11:01:22.721538559 +0000
 @@ -3,10 +3,12 @@
  """DSV4.1 output projection with a small-batch SM100/SM103 fusion."""
  
@@ -4288,7 +4437,7 @@ index 66e541f..e6aebf3 100644
  from vllm.model_executor.kernels.linear.mxfp8.flashinfer import (
      FlashInferCutedslMxfp8LinearKernel,
  )
-@@ -18,6 +20,8 @@ from vllm.model_executor.layers.fusion.quant_activation import (
+@@ -18,6 +20,8 @@
  from vllm.model_executor.layers.quantization.utils.quant_utils import kMxfp8Dynamic
  from vllm.platforms import current_platform
  
@@ -4297,7 +4446,7 @@ index 66e541f..e6aebf3 100644
  
  def _fused_wo_a_max_tokens(layer: nn.Module) -> int:
      max_tokens = getattr(layer, "_fused_wo_a_token_limit", None)
-@@ -111,6 +115,56 @@ def dsv41_o_proj(
+@@ -111,6 +115,56 @@
          return wo_b_proj(
              QuantizedActivation(q, scales, o.dtype, q.shape, kMxfp8Dynamic)
          )
@@ -4354,11 +4503,9 @@ index 66e541f..e6aebf3 100644
      z = layer.wo_a.grouped_forward(
          o,
          positions,
-diff --git a/b/vllm/models/deepseek_v41/nvidia/prefill_comm.py b/vllm/models/deepseek_v41/nvidia/prefill_comm.py
-new file mode 100644
-index 0000000..4feddea
---- /dev/null
-+++ b/vllm/models/deepseek_v41/nvidia/prefill_comm.py
+diff -ruN a/vllm/models/deepseek_v41/nvidia/prefill_comm.py b/vllm/models/deepseek_v41/nvidia/prefill_comm.py
+--- a/vllm/models/deepseek_v41/nvidia/prefill_comm.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/models/deepseek_v41/nvidia/prefill_comm.py	2026-12-21 11:01:22.727884500 +0000
 @@ -0,0 +1,216 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# Copyright 2026 Sequester AG (adapted from Sequester-AG/ds41h) and DeepSeek-V4.1 Hopper Optimization Contributors.
@@ -4576,11 +4723,9 @@ index 0000000..4feddea
 +            acc_f32, ncta, tile_mb,
 +        )
 +        return dst
-diff --git a/b/vllm/models/deepseek_v41/nvidia/prefill_sp.py b/vllm/models/deepseek_v41/nvidia/prefill_sp.py
-new file mode 100644
-index 0000000..5096547
---- /dev/null
-+++ b/vllm/models/deepseek_v41/nvidia/prefill_sp.py
+diff -ruN a/vllm/models/deepseek_v41/nvidia/prefill_sp.py b/vllm/models/deepseek_v41/nvidia/prefill_sp.py
+--- a/vllm/models/deepseek_v41/nvidia/prefill_sp.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/models/deepseek_v41/nvidia/prefill_sp.py	2026-12-21 11:01:22.731255121 +0000
 @@ -0,0 +1,900 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# Copyright 2026 Sequester AG (adapted from Sequester-AG/ds41h ds41h/prefill_sp.py,
@@ -5482,11 +5627,10 @@ index 0000000..5096547
 +        return _replay_sp(drl, cs, positions, input_ids)
 +    logger.warning("Hopper Prefill SP: stale cut state dropped")
 +    return None
-diff --git a/vllm/models/deepseek_v41/nvidia/quantization.py b/vllm/models/deepseek_v41/nvidia/quantization.py
-index c860e98..927481c 100644
---- a/vllm/models/deepseek_v41/nvidia/quantization.py
-+++ b/vllm/models/deepseek_v41/nvidia/quantization.py
-@@ -19,6 +19,8 @@ Every other GPU gets the stock methods.
+diff -ruN a/vllm/models/deepseek_v41/nvidia/quantization.py b/vllm/models/deepseek_v41/nvidia/quantization.py
+--- a/vllm/models/deepseek_v41/nvidia/quantization.py	2026-12-21 11:01:22.737165873 +0000
++++ b/vllm/models/deepseek_v41/nvidia/quantization.py	2026-12-21 11:01:22.734084320 +0000
+@@ -19,6 +19,8 @@
  from __future__ import annotations
  
  import functools
@@ -5495,7 +5639,7 @@ index c860e98..927481c 100644
  from typing import TYPE_CHECKING, Any
  
  import torch
-@@ -30,6 +32,12 @@ from vllm.model_executor.layers.fused_moe.experts.marlin_moe import (
+@@ -30,6 +32,12 @@
      MarlinExperts,
      fused_marlin_moe,
  )
@@ -5508,7 +5652,7 @@ index c860e98..927481c 100644
  from vllm.model_executor.layers.fused_moe.moe_output import UnfinalizedMoEOutput
  from vllm.model_executor.layers.fused_moe.oracle.mxfp4 import Mxfp4MoeBackend
  from vllm.model_executor.layers.quantization.mxfp4 import Mxfp4MoEMethod
-@@ -51,6 +59,75 @@ if TYPE_CHECKING:
+@@ -51,6 +59,82 @@
  
  logger = init_logger(__name__)
  
@@ -5581,10 +5725,17 @@ index c860e98..927481c 100644
 +    p1 = torch.empty((16, 24, 64), dtype=torch.float32, device=dev)
 +    return p0, p1
 +
++
++@functools.cache
++def _hopper_wqa_sk_scratch(device_index: int) -> torch.Tensor:
++    """Static FP32 Split-K=4 partials buffer for wqa_wkv N32 GEMV (688 KB/GPU)."""
++    dev = torch.device("cuda", device_index)
++    return torch.empty((4, 24, 1792), dtype=torch.float32, device=dev)
++
  
  def mxfp8_linear_as_bf16() -> bool:
      """Whether the MXFP8 linear layers run as BF16 GEMMs: on A100 (SM80) and
-@@ -172,6 +249,44 @@ def bf16_mxfp8_linear_method_cls() -> type[ModelOptLinearMethod]:
+@@ -172,6 +256,44 @@
                  and x.data_ptr() % 16 == 0
              ):
                  blocks, factors, counters = self.gemv
@@ -5629,7 +5780,7 @@ index c860e98..927481c 100644
                  return mxfp8_gemv(x, blocks, factors, counters=counters)
              return super().apply_weights(layer, x, bias)
  
-@@ -197,6 +312,43 @@ def bf16_mxfp8_linear_method_cls() -> type[ModelOptLinearMethod]:
+@@ -197,6 +319,43 @@
                  )
              )
  
@@ -5673,7 +5824,7 @@ index c860e98..927481c 100644
      return BF16Mxfp8LinearMethod
  
  
-@@ -257,9 +409,153 @@ class DeferringMarlinExperts(MarlinExperts):
+@@ -257,9 +416,153 @@
          expert_tokens_meta: ExpertTokensMetadata | None,
          apply_router_weight_on_input: bool,
      ) -> UnfinalizedMoEOutput | None:
@@ -5828,10 +5979,69 @@ index c860e98..927481c 100644
              super().apply(
                  output,
                  hidden_states,
-@@ -330,6 +626,346 @@ class DeferringMarlinExperts(MarlinExperts):
+@@ -330,6 +633,419 @@
          )
  
  
++_HUMMING_BIAS_PERM: tuple[int, ...] = (
++    0, 1, 8, 9, 16, 17, 24, 25,
++    2, 3, 10, 11, 18, 19, 26, 27,
++    4, 5, 12, 13, 20, 21, 28, 29,
++    6, 7, 14, 15, 22, 23, 30, 31,
++)
++
++
++def _hopper_unpack_humming_scale2(
++    exp: Any, attr_name: str, num_e: int, min_cols: int
++) -> torch.Tensor | None:
++    """Return contiguous FP32 scale_2 for Hopper MoE V4:
++    - 1D (WeightScale2Type.TENSOR): [E] float32 returned as-is.
++    - 2D (WeightScale2Type.CHANNEL): [E, N_pad] bf16/fp16/fp32 unpermuted once
++      via the involutive 32-element transform_humming_bias bijection and cached.
++    """
++    t = getattr(exp, attr_name, None)
++    if t is None:
++        return None
++    if t.ndim == 1:
++        if t.shape == (num_e,) and t.dtype == torch.float32 and t.is_contiguous():
++            return t
++        return None
++    if (
++        t.ndim == 2
++        and t.shape[0] == num_e
++        and t.shape[1] >= min_cols
++        and (t.shape[1] % 32) == 0
++        and t.dtype in (torch.bfloat16, torch.float16, torch.float32)
++    ):
++        cache_name = f"_hopper_{attr_name}_f32"
++        cached = getattr(exp, cache_name, None)
++        if (
++            cached is not None
++            and cached.shape == t.shape
++            and cached.device == t.device
++            and cached.dtype == torch.float32
++        ):
++            return cached
++        if torch.cuda.is_current_stream_capturing():
++            return None
++        e, n = t.shape
++        unpacked = (
++            t.reshape(e, n // 32, 32)[..., _HUMMING_BIAS_PERM]
++            .reshape(e, n)
++            .to(torch.float32)
++            .contiguous()
++        )
++        setattr(exp, cache_name, unpacked)
++        logger.info_once(
++            "DeepSeek-V4.1 Hopper MoE V4: unpacked WeightScale2Type.CHANNEL %s %s %s -> FP32",
++            attr_name,
++            tuple(t.shape),
++            t.dtype,
++        )
++        return unpacked
++    return None
++
++
 +if HummingIndexedExperts is not None:
 +
 +    class DeferringHummingExperts(HummingIndexedExperts):
@@ -5859,6 +6069,14 @@ index c860e98..927481c 100644
 +                super().process_weights_after_loading(layer)
 +            if self.moe_config.use_deferred_moe_finalize and self.w1_scale is not None:
 +                self._ensure_route_index(self.w1_scale.device)
++            if self.g1_alphas is not None and self.g1_alphas.ndim == 2:
++                _hopper_unpack_humming_scale2(
++                    self, "g1_alphas", self.g1_alphas.shape[0], 0
++                )
++            if self.g2_alphas is not None and self.g2_alphas.ndim == 2:
++                _hopper_unpack_humming_scale2(
++                    self, "g2_alphas", self.g2_alphas.shape[0], 0
++                )
 +
 +        def apply(
 +            self,
@@ -5881,12 +6099,14 @@ index c860e98..927481c 100644
 +            defer = self.moe_config.should_defer_moe_finalize(hidden_states.shape[0])
 +            if os.environ.get("HOPPER_NO_MOE"):
 +                hopper_ext = None
++                _is_v4_ext = False
 +            else:
 +                hopper_ext = (
 +                    None
 +                    if os.environ.get("HOPPER_NO_MOE_V4")
 +                    else _load_hopper_ext("hopper_mxfp4_moe_v4")
 +                )
++                _is_v4_ext = hopper_ext is not None
 +                if hopper_ext is None:
 +                    hopper_ext = _load_hopper_ext("hopper_mxfp4_moe_prod")
 +            _is_tp4_shape = (
@@ -5904,6 +6124,13 @@ index c860e98..927481c 100644
 +                and w2.ndim == 3
 +                and w2.shape[1] == 6
 +                and w2.shape[2] == 40960
++            )
++            _n_inter_chk = 576 if _is_tp4_shape else 320
++            _g1_f32 = _hopper_unpack_humming_scale2(
++                self, "g1_alphas", global_num_experts, 2 * _n_inter_chk
++            )
++            _g2_f32 = _hopper_unpack_humming_scale2(
++                self, "g2_alphas", global_num_experts, 5120
 +            )
 +            if (
 +                hopper_ext is not None
@@ -5924,14 +6151,9 @@ index c860e98..927481c 100644
 +                and self.w2_scale.element_size() == 1
 +                and self.w1_scale.is_contiguous()
 +                and self.w2_scale.is_contiguous()
-+                and self.g1_alphas is not None
-+                and self.g2_alphas is not None
-+                and self.g1_alphas.dtype == torch.float32
-+                and self.g2_alphas.dtype == torch.float32
-+                and self.g1_alphas.shape == (global_num_experts,)
-+                and self.g2_alphas.shape == (global_num_experts,)
-+                and self.g1_alphas.is_contiguous()
-+                and self.g2_alphas.is_contiguous()
++                and _g1_f32 is not None
++                and _g2_f32 is not None
++                and (_is_v4_ext or (_g1_f32.ndim == 1 and _g2_f32.ndim == 1))
 +                and topk_ids.is_contiguous()
 +                and topk_ids.dtype in (torch.int32, torch.int64)
 +                and expert_map is None
@@ -6001,8 +6223,8 @@ index c860e98..927481c 100644
 +                            w2,
 +                            self.w1_scale,
 +                            self.w2_scale,
-+                            self.g1_alphas,
-+                            self.g2_alphas,
++                            _g1_f32,
++                            _g2_f32,
 +                            topk_ids,
 +                            route_buf,
 +                            inter13_splits,
@@ -6032,8 +6254,8 @@ index c860e98..927481c 100644
 +                            w2,
 +                            self.w1_scale,
 +                            self.w2_scale,
-+                            self.g1_alphas,
-+                            self.g2_alphas,
++                            _g1_f32,
++                            _g2_f32,
 +                            topk_ids,
 +                            topk_weights,
 +                            route_buf,
@@ -6064,6 +6286,8 @@ index c860e98..927481c 100644
 +                    and self.w2_scale is not None
 +                    and self.g1_alphas is not None
 +                    and self.g2_alphas is not None
++                    and self.g1_alphas.ndim == 1
++                    and self.g2_alphas.ndim == 1
 +                ):
 +                    pf_moe_ext = _load_hopper_ext("hopper_prefill_moe_opt")
 +                    if pf_moe_ext is not None:
@@ -6175,7 +6399,7 @@ index c860e98..927481c 100644
  class MarlinMxfp4MoEMethod(Mxfp4MoEMethod):
      """The MXFP4 routed experts on SM80 and SM90: with the Marlin backend, the
      per-rank intermediate size is padded to a multiple of 64 instead of 128.
-@@ -355,6 +991,14 @@ class MarlinMxfp4MoEMethod(Mxfp4MoEMethod):
+@@ -355,6 +1071,14 @@
              # reduces at them with its own kernel; both can take the top-k
              # reduction too.
              self.experts_cls = DeferringMarlinExperts
@@ -6190,11 +6414,10 @@ index c860e98..927481c 100644
  
      def maybe_roundup_sizes(
          self,
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py
-index 4600ec4..5be9b40 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py
-@@ -636,6 +636,15 @@ def default_config(n: int, k: int, rows: int, device: torch.device) -> GemvConfi
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py	2026-12-21 11:01:22.742792683 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/gemv.py	2026-12-21 11:01:22.739918439 +0000
+@@ -636,6 +636,15 @@
      """
      sms, smem_limit = _device_limits(device.index)
      x_tiles = (rows + X_TILE - 1) // X_TILE
@@ -6210,11 +6433,10 @@ index 4600ec4..5be9b40 100644
      tiles = n // TILE_ROWS
      k_groups = k // GROUP
      candidates: list[tuple[bool, float, GemvConfig]] = []
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py
-index fae1b04..035e6ef 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py
-@@ -1475,12 +1475,9 @@ def _select_first_stream(device_index: int) -> torch.Tensor:
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py	2026-12-21 11:01:22.748224222 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/mhc.py	2026-12-21 11:01:22.745462080 +0000
+@@ -1475,12 +1475,9 @@
  
  
  def _uses_mma(streams: int, hidden: int) -> bool:
@@ -6230,7 +6452,7 @@ index fae1b04..035e6ef 100644
  
  
  def supports(rows: int, hidden: int, hc_mult: int) -> bool:
-@@ -1617,6 +1614,99 @@ def mhc_coefficients(
+@@ -1617,6 +1614,99 @@
      if rows == 0:
          return post, comb, pre
      assert rows <= MAX_ROWS
@@ -6330,11 +6552,10 @@ index fae1b04..035e6ef 100644
      groups = (rows + ROW_GROUP - 1) // ROW_GROUP
      mma = _uses_mma(streams, hidden)
      ctas = hidden // (MMA_SLICE if mma else SLICE)
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py
-index 73fab64..b857ddb 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py
-@@ -160,12 +160,14 @@ class SparseMlaPartial:
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py	2026-12-21 11:01:22.753476696 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/ampere/sparse_mla.py	2026-12-21 11:01:22.750901808 +0000
+@@ -160,12 +160,14 @@
          head_rows: int,
          v4_records: bool = False,
          inverse_rope: bool = True,
@@ -6349,7 +6570,7 @@ index 73fab64..b857ddb 100644
          # Per staged key, a V4 record's scale bytes relative to its values.
          self.scale_offsets = 2 * KEYS if v4_records else 1
          # Record words a thread loads per key: three, four for V4's BF16 dims.
-@@ -302,6 +304,7 @@ class SparseMlaPartial:
+@@ -302,6 +304,7 @@
              smem=Storage.size_in_bytes(),  # type: ignore[attr-defined]
              stream=stream,
              min_blocks_per_mp=HEADS // head_rows,
@@ -6357,7 +6578,7 @@ index 73fab64..b857ddb 100644
          )
  
      @cute.jit
-@@ -466,6 +469,8 @@ class SparseMlaPartial:
+@@ -466,6 +469,8 @@
          tQgQ = thr_load_q.partition_S(gQ)
          tQsQ = thr_load_q.partition_D(sQ)
          tQcQ = thr_load_q.partition_S(cute.make_identity_tensor((head_rows, DIM)))
@@ -6366,7 +6587,7 @@ index 73fab64..b857ddb 100644
          for m in cutlass.range_constexpr(cute.size(tQsQ.shape[1])):
              if head0 + tQcQ[0, m, 0][0] < heads:
                  cute.copy(load_q, tQgQ[None, m, None], tQsQ[None, m, None])
-@@ -754,6 +759,8 @@ class SparseMlaPartial:
+@@ -754,6 +759,8 @@
              dim, head = tOcO[i]
              sO[head, dim] = acc_O[i]
          cute.arch.barrier()
@@ -6375,7 +6596,7 @@ index 73fab64..b857ddb 100644
          # Thread (head, l) takes the dim pairs 2 l + 2 lanes j of its head.
          lanes = THREADS // head_rows
          out_head = tid // lanes
-@@ -928,11 +935,14 @@ def _partial_kernel(
+@@ -928,11 +935,14 @@
      head_rows: int,
      v4_records: bool,
      inverse_rope: bool,
@@ -6391,7 +6612,7 @@ index 73fab64..b857ddb 100644
              _fake(BFloat16, 16),
              _fake(Float32, 16),
              _fake(Float32, 8),
-@@ -1058,8 +1068,61 @@ def sparse_mla(
+@@ -1058,8 +1068,61 @@
          cmp_indices_ptr = compressed_indices.data_ptr()
          cmp_lens_ptr = compressed_lens.data_ptr()
          cmp_indices_stride = compressed_indices.stride(0)
@@ -6454,7 +6675,7 @@ index 73fab64..b857ddb 100644
      head_groups = (heads + head_rows - 1) // head_rows
      if splits is None:
          splits = default_splits(tokens * head_groups, chunks, head_rows, q.device)
-@@ -1076,9 +1139,10 @@ def sparse_mla(
+@@ -1076,9 +1139,10 @@
      work = 0 if splits == 1 else tokens * splits * heads
      part = torch.empty((work, DIM), dtype=torch.float32, device=q.device)
      stats = torch.empty((work, 2), dtype=torch.float32, device=q.device)
@@ -6467,7 +6688,7 @@ index 73fab64..b857ddb 100644
          _pointer(BFloat16, q, 16),
          _pointer(Float32, part, 16),
          _pointer(Float32, stats, 8),
-@@ -1109,7 +1173,27 @@ def sparse_mla(
+@@ -1109,7 +1173,27 @@
          stream,
      )
      if splits == 1:
@@ -6496,16 +6717,15 @@ index 73fab64..b857ddb 100644
      _merge_kernel(device, inverse_rope)(
          _pointer(Float32, part, 16),
          _pointer(Float32, stats, 8),
-@@ -1124,3 +1208,4 @@ def sparse_mla(
+@@ -1124,3 +1208,4 @@
          Int32(cos_sin_stride),
          stream,
      )
 +    return False
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py
-index 645b7d5..447e646 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py
-@@ -25,13 +25,16 @@ from .. import LOW_BATCH_MAX_ROWS
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py	2026-12-21 11:01:22.758805139 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/attention/aux_projections.py	2026-12-21 11:01:22.756182189 +0000
+@@ -25,13 +25,16 @@
  _DOTPROD_MAX_N = 128
  _DOTPROD_BS = 128
  
@@ -6525,11 +6745,10 @@ index 645b7d5..447e646 100644
  }
  
  
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py
-index 66915f1..b687a90 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py
-@@ -40,7 +40,10 @@ def prefetchable(engram: Engram) -> bool:
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py	2026-12-21 11:01:22.763855724 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/engram/prefetch.py	2026-12-21 11:01:22.761371670 +0000
+@@ -40,7 +40,10 @@
          and engram._batch is None
          and engram.embed_tokens.dp_size == 1
          and not engram.use_sequence_parallel
@@ -6541,7 +6760,7 @@ index 66915f1..b687a90 100644
      )
  
  
-@@ -80,8 +83,16 @@ class EngramPrefetch:
+@@ -80,8 +83,16 @@
              with torch.cuda.stream(stream):
                  heads = engram.staged_rows[:num_tokens]
                  if engram.embed_tokens.tp_size > 1:
@@ -6559,11 +6778,10 @@ index 66915f1..b687a90 100644
                  # Temporaries stay on this stream; only the persistent output
                  # reaches the consumer, after the event below.
                  out[:num_tokens].copy_(kv)
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py
-index 986606c..5baaa6e 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py
-@@ -21,10 +21,15 @@ their candidate keys on decode steps. Prefill context parallelism keeps the
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py	2026-12-21 11:01:22.768683920 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/attention.py	2026-12-21 11:01:22.766308666 +0000
+@@ -21,10 +21,15 @@
  stock layer (the model selects it).
  """
  
@@ -6579,13 +6797,17 @@ index 986606c..5baaa6e 100644
  from vllm.models.deepseek_v41.attention import (
      DeepseekV4Indexer,
      DeepseekV4IndexerCache,
-@@ -36,13 +41,22 @@ from vllm.models.deepseek_v41.nvidia.flashmla import (
+@@ -36,13 +41,26 @@
      DeepseekV4FlashMLAAttention,
  )
  from vllm.models.deepseek_v41.sparse_mla import DeepseekV4FlashMLAMetadata
 +from vllm.utils.multi_stream_utils import execute_in_parallel
  
-+from ...quantization import _hopper_aux_mma_scratch, _load_hopper_ext
++from ...quantization import (
++    _hopper_aux_mma_scratch,
++    _hopper_wqa_sk_scratch,
++    _load_hopper_ext,
++)
 +from ..ampere import rope_table_f32
  from ..ampere.sparse_mla import sparse_mla
 +from ..attention.aux_projections import (
@@ -6602,7 +6824,7 @@ index 986606c..5baaa6e 100644
  # Query heads per rank that FlashMLA's SM90 sparse prefill takes unpadded.
  UNPADDED_PREFILL_HEADS = (8, 16, 32)
  
-@@ -72,6 +86,11 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
+@@ -72,6 +90,11 @@
  
      swa_backend_cls = HopperSWABackend
  
@@ -6614,7 +6836,7 @@ index 986606c..5baaa6e 100644
      @classmethod
      def get_padded_num_q_heads(cls, num_heads: int) -> int:
          """No padding where FlashMLA's sparse prefill takes the heads as they
-@@ -90,6 +109,620 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
+@@ -90,6 +113,694 @@
          """The index K cache with the SM90 indexer metadata."""
          return HopperIndexerCache
  
@@ -6677,7 +6899,7 @@ index 986606c..5baaa6e 100644
 +        hidden_states: torch.Tensor,
 +        positions: torch.Tensor,
 +        attn_metadata: Any,
-+    ) -> tuple[Any, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int] | None:
++    ) -> tuple[Any, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int, tuple[torch.Tensor, torch.Tensor] | None] | None:
 +        m = hidden_states.shape[0]
 +        if (
 +            os.environ.get("HOPPER_NO_ATTN")
@@ -6735,6 +6957,22 @@ index 986606c..5baaa6e 100644
 +        ):
 +            return None
 +        swa_kv_cache_2d = swa_kv_cache.view(swa_kv_cache.shape[0], -1)
++        wqa_sk: tuple[torch.Tensor, torch.Tensor] | None = None
++        if (
++            m <= 8
++            and not os.environ.get("HOPPER_NO_WQA_SK")
++            and not os.environ.get("HOPPER_NO_GEMV_V7")
++            and not os.environ.get("HOPPER_NO_WOB")
++            and getattr(self.fused_wqa_wkv, "bias", None) is None
++            and hasattr(ext, "mxfp8_gemv_n32_splitk4")
++            and hasattr(ext, "q_kv_rmsnorm_v4_insert_splitk4_pdl")
++        ):
++            wqa_kern = getattr(
++                getattr(self.fused_wqa_wkv, "quant_method", None), "kernel", None
++            )
++            wqa_g = getattr(wqa_kern, "gemv", None)
++            if wqa_g is not None and wqa_g[0].shape == (112, 160, 512):
++                wqa_sk = (wqa_g[0], wqa_g[1])
 +        return (
 +            ext,
 +            wqb_gemv[0],
@@ -6743,6 +6981,7 @@ index 986606c..5baaa6e 100644
 +            cos_sin_f32,
 +            swa_kv_cache_2d,
 +            int(swa_metadata.block_size),
++            wqa_sk,
 +        )
 +
 +    def forward(
@@ -6772,26 +7011,56 @@ index 986606c..5baaa6e 100644
 +                    cos_sin_f32,
 +                    swa_kv_cache_2d,
 +                    block_size,
++                    wqa_sk,
 +                ) = w1
 +                logger.info_once(
-+                    "DeepSeek-V4.1 Hopper Attention: Weapon 1 fused Q/KV RMSNorm+V4Insert + wq_b+QRoPE active"
++                    "DeepSeek-V4.1 Hopper Attention: Weapon 1 fused Q/KV RMSNorm+V4Insert + wq_b+QRoPE active (wqa_sk4=%s)",
++                    wqa_sk is not None,
 +                )
 +                attn_out = self._alloc_attn_out(m, hidden_states)
 +                stream_ptr = torch.cuda.current_stream(hidden_states.device).cuda_stream
-+                qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
-+                qr, kv = ext.q_kv_rmsnorm_v4_insert_pdl(
-+                    qr_kv,
-+                    self.q_norm.weight.data,
-+                    self.kv_norm.weight.data,
-+                    slot_mapping,
-+                    positions,
-+                    cos_sin_f32,
-+                    swa_kv_cache_2d,
-+                    block_size,
-+                    self.eps,
-+                    1,
-+                    stream_ptr,
-+                )
++                if wqa_sk is not None:
++                    logger.info_once(
++                        "DeepSeek-V4.1 Hopper Attention: V7 wqa_wkv N32 Split-K=4 + fused Q/KV RMSNorm+V4Insert active"
++                    )
++                    wqa_part = _hopper_wqa_sk_scratch(hidden_states.device.index)
++                    ext.mxfp8_gemv_n32_splitk4(
++                        hidden_states,
++                        wqa_sk[0],
++                        wqa_sk[1],
++                        wqa_part,
++                        1,
++                        stream_ptr,
++                    )
++                    qr, kv = ext.q_kv_rmsnorm_v4_insert_splitk4_pdl(
++                        wqa_part,
++                        self.q_norm.weight.data,
++                        self.kv_norm.weight.data,
++                        slot_mapping,
++                        positions,
++                        cos_sin_f32,
++                        swa_kv_cache_2d,
++                        m,
++                        block_size,
++                        self.eps,
++                        1,
++                        stream_ptr,
++                    )
++                else:
++                    qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
++                    qr, kv = ext.q_kv_rmsnorm_v4_insert_pdl(
++                        qr_kv,
++                        self.q_norm.weight.data,
++                        self.kv_norm.weight.data,
++                        slot_mapping,
++                        positions,
++                        cos_sin_f32,
++                        swa_kv_cache_2d,
++                        block_size,
++                        self.eps,
++                        1,
++                        stream_ptr,
++                    )
 +                q = ext.mxfp8_gemv_rope(
 +                    qr, wqb_w, wqb_s, positions, cos_sin_f32, 8, 1, stream_ptr
 +                ).view(m, self.n_local_heads, 512)
@@ -6844,7 +7113,6 @@ index 986606c..5baaa6e 100644
 +        # Fork point BEFORE wqa_wkv so aux streams can start alongside wqa_wkv
 +        # while wqa_wkv is submitted first on main_stream for immediate PDL overlap.
 +        ev_start.record(main_stream)
-+        qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
 +        if w1 is not None:
 +            (
 +                w1_ext,
@@ -6854,22 +7122,50 @@ index 986606c..5baaa6e 100644
 +                w1_cos_sin,
 +                w1_kv_cache_2d,
 +                w1_block_size,
++                w1_wqa_sk,
 +            ) = w1
-+            qr, kv = w1_ext.q_kv_rmsnorm_v4_insert_pdl(
-+                qr_kv,
-+                self.q_norm.weight.data,
-+                self.kv_norm.weight.data,
-+                w1_slot_mapping,
-+                positions,
-+                w1_cos_sin,
-+                w1_kv_cache_2d,
-+                w1_block_size,
-+                self.eps,
-+                1,
-+                main_stream.cuda_stream,
-+            )
++            if w1_wqa_sk is not None:
++                wqa_part = _hopper_wqa_sk_scratch(hidden_states.device.index)
++                w1_ext.mxfp8_gemv_n32_splitk4(
++                    hidden_states,
++                    w1_wqa_sk[0],
++                    w1_wqa_sk[1],
++                    wqa_part,
++                    1,
++                    main_stream.cuda_stream,
++                )
++                qr, kv = w1_ext.q_kv_rmsnorm_v4_insert_splitk4_pdl(
++                    wqa_part,
++                    self.q_norm.weight.data,
++                    self.kv_norm.weight.data,
++                    w1_slot_mapping,
++                    positions,
++                    w1_cos_sin,
++                    w1_kv_cache_2d,
++                    m,
++                    w1_block_size,
++                    self.eps,
++                    1,
++                    main_stream.cuda_stream,
++                )
++            else:
++                qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
++                qr, kv = w1_ext.q_kv_rmsnorm_v4_insert_pdl(
++                    qr_kv,
++                    self.q_norm.weight.data,
++                    self.kv_norm.weight.data,
++                    w1_slot_mapping,
++                    positions,
++                    w1_cos_sin,
++                    w1_kv_cache_2d,
++                    w1_block_size,
++                    self.eps,
++                    1,
++                    main_stream.cuda_stream,
++                )
 +            qr_scale = None
 +        else:
++            qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
 +            qr, qr_scale, kv = self._split_qkv_and_norm(qr_kv)
 +        ev_qr.record(main_stream)
 +
@@ -7235,7 +7531,7 @@ index 986606c..5baaa6e 100644
      def _forward_decode(
          self,
          q: torch.Tensor,
-@@ -100,7 +733,8 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
+@@ -100,7 +811,8 @@
          output: torch.Tensor,
      ) -> None:
          """Sparse MLA of the decode tokens over their window and selected
@@ -7245,7 +7541,7 @@ index 986606c..5baaa6e 100644
          num_tokens = swa_metadata.num_decode_tokens
          heads = self.n_local_heads
          assert swa_metadata.decode_swa_indices is not None
-@@ -108,29 +742,86 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
+@@ -108,29 +820,86 @@
          compressed_indices = compressed_lens = None
          if not swa_only:
              # Local indices filled by the index-source layer's indexer.
@@ -7352,11 +7648,10 @@ index 986606c..5baaa6e 100644
 -            output[:, :heads],
 -            v4_records=True,
          )
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py
-index 3b075fb..ae34d29 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py
-@@ -53,6 +53,8 @@ replays the path of its capture, a decode step.
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py	2026-12-21 11:01:22.773221039 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/hopper/indexer.py	2026-12-21 11:01:22.770945331 +0000
+@@ -53,6 +53,8 @@
  """
  
  import dataclasses
@@ -7365,7 +7660,7 @@ index 3b075fb..ae34d29 100644
  
  import torch
  
-@@ -69,6 +71,7 @@ from vllm.models.deepseek_v41.attention import (
+@@ -69,6 +71,7 @@
      DeepseekV4Indexer,
      DeepseekV4IndexerCache,
  )
@@ -7373,7 +7668,7 @@ index 3b075fb..ae34d29 100644
  from vllm.platforms import current_platform
  from vllm.triton_utils import triton
  from vllm.utils.deep_gemm import (
-@@ -91,6 +94,10 @@ from vllm.v1.attention.backends.mla.indexer import (
+@@ -91,6 +94,10 @@
  from ..ampere.mqa_logits import candidate_mqa_logits
  from ..ampere.row_shard import PrefillRowShard, reserve_exchange_memory
  from ..ampere.topk import decode_topk
@@ -7384,7 +7679,7 @@ index 3b075fb..ae34d29 100644
  from ..attention.candidate_topk import (
      select_candidate_blocks_cooperative,
      supports_cooperative_candidates,
-@@ -139,8 +146,7 @@ def dsv41_hopper_sparse_attn_indexer(
+@@ -139,8 +146,7 @@
          # The memory profile's dummy run, which never reaches the exchange.
          reserve_exchange_memory(topk_indices_buffer, hidden_states.device)
      if (
@@ -7394,7 +7689,7 @@ index 3b075fb..ae34d29 100644
          and not use_fp4_cache
          and skip_k_cache_insert
          and not use_pcp
-@@ -149,8 +155,8 @@ def dsv41_hopper_sparse_attn_indexer(
+@@ -149,8 +155,8 @@
          and not mqa_logits_use_mx_scales()
          and isinstance(meta, DeepseekV32IndexerMetadata)
      ):
@@ -7405,7 +7700,7 @@ index 3b075fb..ae34d29 100644
                  meta,
                  hidden_states.shape[0],
                  kv_cache,
-@@ -160,27 +166,49 @@ def dsv41_hopper_sparse_attn_indexer(
+@@ -160,27 +166,49 @@
                  head_dim,
                  max_model_len,
                  topk_indices_buffer,
@@ -7473,7 +7768,7 @@ index 3b075fb..ae34d29 100644
          and isinstance(meta, DeepseekV32IndexerMetadata)
          and meta.prefill is not None
      ):
-@@ -231,6 +259,110 @@ def dsv41_hopper_sparse_attn_indexer(
+@@ -231,6 +259,118 @@
      return topk_indices_buffer
  
  
@@ -7551,7 +7846,15 @@ index 3b075fb..ae34d29 100644
 +        topk_indices_buffer[rows:num_tokens] = -1
 +    out_r2 = torch.empty((rows, max_model_len), dtype=torch.float32, device=q_fp8.device)
 +    st_ptr = torch.cuda.current_stream(q_fp8.device).cuda_stream
-+    bt = decode.block_table[: decode.decode_lens.shape[0]]
++    bt = (
++        meta.block_table[: int(meta.num_decodes)]
++        if (
++            decode.block_table.shape[0] == rows
++            and next_n > 1
++            and meta.block_table is not None
++        )
++        else decode.block_table[: decode.decode_lens.shape[0]]
++    )
 +    hd.dense_mqa_logits(
 +        q_fp8[:rows].contiguous(),
 +        kv_u8,
@@ -7584,7 +7887,7 @@ index 3b075fb..ae34d29 100644
  def _candidate_source(
      meta: DeepseekV32IndexerMetadata,
      num_tokens: int,
-@@ -255,6 +387,75 @@ def _candidate_source(
+@@ -255,6 +395,83 @@
      batch_size = decode.decode_lens.shape[0]
      seq_lens = decode.seq_lens[:batch_size]
      candidates = candidate_blocks[:rows]
@@ -7624,7 +7927,15 @@ index 3b075fb..ae34d29 100644
 +                        (r_rows,), dtype=torch.int32, device=q_fp8.device
 +                    )
 +                    st_ptr = torch.cuda.current_stream(q_fp8.device).cuda_stream
-+                    bt = decode.block_table[: decode.decode_lens.shape[0]]
++                    bt = (
++                        meta.block_table[: int(meta.num_decodes)]
++                        if (
++                            decode.block_table.shape[0] == r_rows
++                            and next_n > 1
++                            and meta.block_table is not None
++                        )
++                        else decode.block_table[: decode.decode_lens.shape[0]]
++                    )
 +                    hd.dense_mqa_logits(
 +                        q_fp8[:r_rows].contiguous(),
 +                        kv_u8,
@@ -7660,7 +7971,7 @@ index 3b075fb..ae34d29 100644
      # As _compact_consumer, and the selection's row, width and k limits.
      if (
          decode.requires_padding
-@@ -330,8 +531,78 @@ def _compact_consumer(
+@@ -330,8 +547,78 @@
      # The rows' lengths, in compressed positions.
      row_lens = seq_lens.reshape(-1)
      # The decode rows' top-k columns are written whole below.
@@ -7740,7 +8051,7 @@ index 3b075fb..ae34d29 100644
      logits, compact_lens = candidate_mqa_logits(
          q_fp8[:rows],
          None,
-@@ -459,3 +730,38 @@ class HopperIndexer(DeepseekV4Indexer):
+@@ -459,3 +746,38 @@
      their candidate work by each row's length on decode steps."""
  
      attn_cls = HopperSparseAttnIndexer
@@ -7779,11 +8090,20 @@ index 3b075fb..ae34d29 100644
 +            self.compress_ratio,
 +            self.use_fp4_kv,
 +        )
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py
-index d6700b1..d4c67af 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py
-@@ -56,6 +56,7 @@ def _recordable_builders() -> frozenset[type]:
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py	2026-12-21 11:01:22.777695167 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/metadata_graphs.py	2026-12-21 11:01:22.775591583 +0000
+@@ -17,7 +17,9 @@
+ """
+ 
+ from collections.abc import Callable, Sequence
++import dataclasses
+ from functools import cache
++import os
+ from typing import Any
+ 
+ import torch
+@@ -56,6 +58,7 @@
      The SM80 and SM90 builders are imported here, not at module load: their
      modules load CuTe DSL kernels, which need `cuda.bindings` and `cutlass`.
      """
@@ -7791,7 +8111,7 @@ index d6700b1..d4c67af 100644
      from ..ampere.attention import AmpereSWAMetadataBuilder
      from ..ampere.indexer_metadata import AmpereIndexerMetadataBuilder
      from ..hopper.attention import HopperSWAMetadataBuilder
-@@ -65,6 +66,7 @@ def _recordable_builders() -> frozenset[type]:
+@@ -65,6 +68,7 @@
          {
              AmpereIndexerMetadataBuilder,
              AmpereSWAMetadataBuilder,
@@ -7799,7 +8119,7 @@ index d6700b1..d4c67af 100644
              CompressorMetadataBuilder,
              DeepseekSparseSWAFlashInferMetadataBuilder,
              DeepseekV32IndexerMetadataBuilder,
-@@ -79,7 +81,19 @@ def _recordable_builders() -> frozenset[type]:
+@@ -79,7 +83,19 @@
  
  # Recordable builders that only read their block table: on a table that other
  # builders clamp in place, they build on branches of their own once those have.
@@ -7820,7 +8140,7 @@ index d6700b1..d4c67af 100644
  
  GraphKey = tuple[int, int, int, int]
  # A metadata build branch: (KV-cache group index, attention group) pairs.
-@@ -164,6 +178,9 @@ class AttnMetadataCudaGraphs:
+@@ -164,6 +180,9 @@
  
      def can_record(self, attn_groups: list[list[AttentionGroup]]) -> bool:
          """Whether every metadata builder of `attn_groups` is recordable."""
@@ -7830,7 +8150,298 @@ index d6700b1..d4c67af 100644
          if self._recordable is None:
              self._recordable = all(
                  type(group.get_metadata_builder()) in _recordable_builders()
-@@ -205,6 +222,10 @@ class AttnMetadataCudaGraphs:
+@@ -172,16 +191,289 @@
+             )
+         return self._recordable
+ 
++    def _try_build_fused_decode_spec(
++        self,
++        key: GraphKey,
++        input_batch: InputBatch | None,
++        block_tables: Sequence[torch.Tensor],
++        slot_mappings: torch.Tensor | None,
++        attn_groups: list[list[AttentionGroup]],
++        warm_meta: dict[str, Any],
++    ) -> tuple[Callable[[], None], dict[str, Any]] | None:
++        """Build a 1-kernel SM90a `fused_multi_group_decode_meta` capture closure
++        replacing the 12-stream `_forked_build` + unused DeepGEMM scheduler calls
++        on exact uniform FULL decode batches."""
++        if (
++            input_batch is None
++            or slot_mappings is None
++            or os.environ.get("HOPPER_NO_VERIFY_SEAM")
++            or os.environ.get("HOPPER_NO_FUSED_META")
++            or os.environ.get("HOPPER_NO_IDX_SM90")
++        ):
++            return None
++        num_reqs, num_reqs_padded, num_tokens, num_tokens_padded = key
++        if (
++            num_reqs <= 0
++            or num_reqs != num_reqs_padded
++            or num_tokens != num_tokens_padded
++            or num_tokens > 64
++            or (num_tokens % num_reqs) != 0
++        ):
++            return None
++        q_len = num_tokens // num_reqs
++        if not (1 <= q_len <= 8):
++            return None
++        if self._vllm_config.model_config.max_model_len % 32 != 0:
++            return None
++        if self._vllm_config.parallel_config.decode_context_parallel_size != 1:
++            return None
++        if self._vllm_config.parallel_config.prefill_context_parallel_size != 1:
++            return None
++
++        from ...quantization import _load_hopper_ext
++        from ...ops.candidate_indexer import CandidateIndexerMetadataBuilder
++        from ..hopper.attention import HopperSWAMetadataBuilder
++        from ..hopper.indexer_metadata import HopperIndexerMetadataBuilder
++
++        seam_ext = _load_hopper_ext("hopper_verify_seam_v1")
++        if seam_ext is None or not hasattr(seam_ext, "fused_multi_group_decode_meta"):
++            return None
++
++        swa_slots: list[torch.Tensor] = []
++        swa_bts: list[torch.Tensor] = []
++        swa_replays: list[torch.Tensor | None] = []
++        swa_t2rs: list[torch.Tensor | None] = []
++        swa_valids: list[torch.Tensor | None] = []
++        swa_indices: list[torch.Tensor] = []
++        swa_lens: list[torch.Tensor] = []
++        swa_windows: list[int] = []
++        swa_widths: list[int] = []
++        swa_bsizes: list[int] = []
++        swa_noncausals: list[int] = []
++
++        ring_bts: list[torch.Tensor] = []
++        ring_t2rs: list[torch.Tensor | None] = []
++        ring_slots: list[torch.Tensor] = []
++        ring_caps: list[int] = []
++
++        comp_slot_ins: list[torch.Tensor] = []
++        comp_bts: list[torch.Tensor] = []
++        comp_t2rs: list[torch.Tensor | None] = []
++        comp_slots: list[torch.Tensor | None] = []
++        comp_idx_seqls: list[torch.Tensor | None] = []
++        comp_cand_rls: list[torch.Tensor | None] = []
++        comp_cand_ris: list[torch.Tensor | None] = []
++        comp_ratios: list[int] = []
++        comp_bsizes: list[int] = []
++        comp_clamps: list[int] = []
++
++        seen_t2r: set[int] = set()
++        seen_clamp_bt: set[int] = set()
++
++        def _dedup_t2r(t: torch.Tensor | None) -> torch.Tensor | None:
++            if t is None:
++                return None
++            ptr = t.data_ptr()
++            if ptr in seen_t2r:
++                return None
++            seen_t2r.add(ptr)
++            return t
++
++        for kv_idx, groups in enumerate(attn_groups):
++            for group in groups:
++                b = group.get_metadata_builder()
++                meta = warm_meta[group.layer_names[0]]
++                bt = block_tables[kv_idx][:num_reqs_padded]
++                sm = slot_mappings[kv_idx][:num_tokens_padded]
++                if isinstance(b, HopperSWAMetadataBuilder):
++                    if (
++                        b.pcp_size != 1
++                        or meta.num_prefills != 0
++                        or meta.num_decode_tokens != num_tokens_padded
++                        or meta.decode_swa_indices.data_ptr()
++                        != b.decode_swa_indices.data_ptr()
++                    ):
++                        logger.info_once(
++                            "DeepSeek-V4.1 Hopper fused_meta skip SWA: pcp=%s pref=%s ndt=%s/%s",
++                            b.pcp_size,
++                            meta.num_prefills,
++                            meta.num_decode_tokens,
++                            num_tokens_padded,
++                        )
++                        return None
++                    swa_slots.append(sm)
++                    swa_bts.append(bt)
++                    swa_replays.append(meta.replay_start)
++                    swa_t2rs.append(_dedup_t2r(b.token_to_req_indices[:num_tokens_padded]))
++                    swa_valids.append(meta.is_valid_token)
++                    swa_indices.append(b.decode_swa_indices[:num_tokens_padded])
++                    swa_lens.append(b.decode_swa_lens)
++                    swa_windows.append(int(b.window_size))
++                    swa_widths.append(int(meta.decode_swa_width))
++                    swa_bsizes.append(int(b.block_size))
++                    swa_noncausals.append(0)
++                elif type(b) is CompressorMetadataBuilder:
++                    if b.pcp_size != 1:
++                        return None
++                    ring_bts.append(bt)
++                    ring_t2rs.append(_dedup_t2r(b.token_to_req_indices[:num_tokens_padded]))
++                    ring_slots.append(meta.slot_mapping)
++                    ring_caps.append(int(b.capacity))
++                elif type(b) is DeepseekV4FlashMLAMetadataBuilder:
++                    if b.pcp_size != 1:
++                        return None
++                    ratio = int(b.compress_ratio)
++                    do_clamp = 0
++                    if ratio > 1 and bt.data_ptr() not in seen_clamp_bt:
++                        seen_clamp_bt.add(bt.data_ptr())
++                        do_clamp = 1
++                    comp_slot_ins.append(sm)
++                    comp_bts.append(bt)
++                    comp_t2rs.append(_dedup_t2r(b.req_id_per_token_buffer[:num_tokens_padded]))
++                    comp_slots.append(meta.slot_mapping if ratio > 1 else None)
++                    comp_idx_seqls.append(None)
++                    comp_cand_rls.append(None)
++                    comp_cand_ris.append(None)
++                    comp_ratios.append(ratio)
++                    comp_bsizes.append(int(b.kv_cache_spec.num_states))
++                    comp_clamps.append(do_clamp)
++                elif isinstance(
++                    b, (HopperIndexerMetadataBuilder, CandidateIndexerMetadataBuilder)
++                ):
++                    if (
++                        b.use_pcp
++                        or b.pcp_world_size != 1
++                        or b.dcp_world_size != 1
++                        or b.use_adaptive_verification
++                        or meta.num_prefills != 0
++                        or meta.decode is None
++                        or meta.decode.indices is not None
++                        or meta.decode.requires_padding
++                        or int(b.kv_cache_spec.num_states) not in (32, 64)
++                    ):
++                        logger.info_once(
++                            "DeepSeek-V4.1 Hopper fused_meta skip Indexer: cls=%s pref=%s dec=%s ns=%s",
++                            type(b).__name__,
++                            meta.num_prefills,
++                            meta.decode is not None,
++                            b.kv_cache_spec.num_states,
++                        )
++                        return None
++                    ratio = int(b.compress_ratio)
++                    # Write directly into the EXACT capture-time buffers bound by FULL forward graphs:
++                    # - b.decode_seq_lens_buffer[:num_tokens_padded] (L2/L8/L14/L20 dense_mqa_logits)
++                    # - b.row_lens[:num_tokens_padded] + b.row_indices[:num_tokens_padded] (L24/28/32/36 CandidateIndexer)
++                    seql_buf = b.decode_seq_lens_buffer[:num_tokens_padded]
++                    cand_plan = getattr(meta, "candidate", None)
++                    cand_rl = b.row_lens[:num_tokens_padded] if cand_plan is not None else None
++                    cand_ri = b.row_indices[:num_tokens_padded] if cand_plan is not None else None
++                    comp_slot_ins.append(sm)
++                    comp_bts.append(bt)
++                    comp_t2rs.append(None)
++                    comp_slots.append(meta.slot_mapping if ratio > 1 else None)
++                    comp_idx_seqls.append(seql_buf)
++                    comp_cand_rls.append(cand_rl)
++                    comp_cand_ris.append(cand_ri)
++                    comp_ratios.append(ratio)
++                    comp_bsizes.append(int(b.kv_cache_spec.num_states))
++                    comp_clamps.append(0)
++                else:
++                    logger.info_once(
++                        "DeepSeek-V4.1 Hopper fused_meta skip unknown builder: %s",
++                        type(b).__name__,
++                    )
++                    return None
++
++        if len(swa_slots) > 12 or len(ring_bts) > 4 or len(comp_bts) > 4:
++            logger.info_once(
++                "DeepSeek-V4.1 Hopper fused_meta skip counts: swa=%d ring=%d comp=%d",
++                len(swa_slots),
++                len(ring_bts),
++                len(comp_bts),
++            )
++            return None
++
++        qsl = input_batch.query_start_loc[: num_reqs_padded + 1]
++        seq_lens = input_batch.seq_lens[:num_reqs_padded]
++        positions = input_batch.positions[:num_tokens_padded]
++
++        def _run_fused() -> None:
++            seam_ext.fused_multi_group_decode_meta(
++                qsl,
++                seq_lens,
++                positions,
++                num_reqs_padded,
++                num_tokens_padded,
++                num_tokens_padded,
++                q_len,
++                swa_slots,
++                swa_bts,
++                swa_replays,
++                swa_t2rs,
++                swa_valids,
++                swa_indices,
++                swa_lens,
++                swa_windows,
++                swa_widths,
++                swa_bsizes,
++                swa_noncausals,
++                ring_bts,
++                ring_t2rs,
++                ring_slots,
++                ring_caps,
++                comp_slot_ins,
++                comp_bts,
++                comp_t2rs,
++                comp_slots,
++                comp_idx_seqls,
++                comp_ratios,
++                comp_bsizes,
++                comp_clamps,
++                torch.cuda.current_stream(qsl.device).cuda_stream,
++                comp_cand_rls,
++                comp_cand_ris,
++            )
++
++        logger.info_once(
++            "DeepSeek-V4.1 Hopper: 1-kernel fused_multi_group_decode_meta active in meta_cg "
++            "(swa=%d, ring=%d, comp=%d, skipped DeepGEMM scheduler)",
++            len(swa_slots),
++            len(ring_bts),
++            len(comp_bts),
++        )
++        return _run_fused, warm_meta
++
+     def capture(
+         self,
+         key: GraphKey,
+         attn_groups: list[list[AttentionGroup]],
+         block_tables: Sequence[torch.Tensor],
+         build_fn: BuildFn,
++        *,
++        input_batch: InputBatch | None = None,
++        slot_mappings: torch.Tensor | None = None,
+     ) -> dict[str, Any]:
+         """Record the build of `key` in the global CUDA graph pool, which the
+         FULL forward graphs and memory profiling use; returns its metadata."""
+-        self._forked_build(attn_groups, block_tables, build_fn)
++        warm_meta = self._forked_build(attn_groups, block_tables, build_fn)
++        fused = self._try_build_fused_decode_spec(
++            key, input_batch, block_tables, slot_mappings, attn_groups, warm_meta
++        )
++        if fused is not None:
++            run_fused, attn_metadata = fused
++            # Warmup once eagerly before graph capture.
++            run_fused()
++            graph = torch.cuda.CUDAGraph()
++            with (
++                capture_pool(
++                    current_platform.get_global_graph_pool(), self._vllm_config
++                ) as pool,
++                torch.cuda.graph(graph, pool),
++            ):
++                run_fused()
++            self._graphs[key] = (graph, attn_metadata)
++            return attn_metadata
++
+         graph = torch.cuda.CUDAGraph()
+         with (
+             capture_pool(
+@@ -205,6 +497,10 @@
              return None
          graph, attn_metadata = entry
          graph.replay()
@@ -7841,7 +8452,7 @@ index d6700b1..d4c67af 100644
          return attn_metadata
  
      def _forked_build(
-@@ -225,13 +246,14 @@ class AttnMetadataCudaGraphs:
+@@ -225,13 +521,14 @@
          the serial build's producer is also the first of its branch to need
          one, so it fills the buffer that the FULL forward graphs read.
          """
@@ -7857,11 +8468,10 @@ index d6700b1..d4c67af 100644
                      (readers if reads else writers).append((i, group))
          # Each branch with the index of the branch it starts after, if any.
          branches: list[tuple[Branch, int | None]] = []
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py
-index 8a68f5e..1bf1638 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py
-@@ -41,6 +41,1062 @@ from .metadata_graphs import AttnMetadataCudaGraphs, GraphKey
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py	2026-12-21 11:01:22.782395796 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/runtime/model_state.py	2026-12-21 11:01:22.780036528 +0000
+@@ -41,6 +41,1479 @@
  from .warmup import warm_up
  
  
@@ -8171,6 +8781,11 @@ index 8a68f5e..1bf1638 100644
 +        def _fast_get_num_drafted_and_verified(
 +            self: Any, input_batch: InputBatch
 +        ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
++            cached = getattr(self, "_hopper_cached_ndv", None)
++            if cached is not None:
++                self._hopper_cached_ndv = None
++                if cached[0] is input_batch:
++                    return cached[1], cached[2]
 +            if self.speculator is None or input_batch.num_draft_tokens_per_req is None:
 +                return None, None
 +            dt = self.req_states.draft_tokens
@@ -8482,12 +9097,31 @@ index 8a68f5e..1bf1638 100644
 +                    and v3_control is not None
 +                    and rs.num_speculative_steps <= 15
 +                ):
++                    dt_prev = None
++                    nd_out = None
++                    nv_out = None
++                    if (
++                        not os.environ.get("HOPPER_NO_VERIFY_SEAM")
++                        and int(self.model_state.num_new_sampled_tokens_per_step) == 1
++                        and input_batch.num_draft_tokens_per_req is not None
++                        and self.req_states.draft_tokens.dtype == torch.int64
++                        and self.req_states.draft_tokens.ndim == 2
++                        and self.req_states.draft_tokens.stride(-1) == 1
++                    ):
++                        dt_prev = self.req_states.draft_tokens
++                        nd_out = torch.empty(
++                            (num_reqs,), dtype=torch.int64, device=local_logits.device
++                        )
++                        nv_out = torch.empty(
++                            (num_reqs,), dtype=torch.int64, device=local_logits.device
++                        )
 +                    logger.info_once(
 +                        "DeepSeek-V4.1 Hopper: Zero-grid.sync() Persistent Vocab-Sharded RS V3 active "
-+                        "(NVSwitch multicast=%s, vocab_local=%d, world=%d)",
++                        "(NVSwitch multicast=%s, vocab_local=%d, world=%d, inline_ndv=%s)",
 +                        sharded_multicast_v3 != 0,
 +                        vocab_local,
 +                        sharded_world,
++                        dt_prev is not None,
 +                    )
 +                    sampled, num_sampled, num_rejected = rs_v3_ext.sharded_rs_v3(
 +                        local_logits,
@@ -8509,9 +9143,9 @@ index 8a68f5e..1bf1638 100644
 +                        ss.min_p.gpu if do_min_p else None,
 +                        ss.top_k.gpu if do_top_k else None,
 +                        ss.top_p.gpu if do_top_p else None,
-+                        None,
-+                        None,
-+                        None,
++                        dt_prev,
++                        nd_out,
++                        nv_out,
 +                        v3_control,
 +                        sharded_peers_v3,
 +                        sharded_multicast_v3,
@@ -8529,6 +9163,8 @@ index 8a68f5e..1bf1638 100644
 +                        -1,
 +                        torch.cuda.current_stream(local_logits.device).cuda_stream,
 +                    )
++                    if nd_out is not None and nv_out is not None:
++                        self._hopper_cached_ndv = (input_batch, nd_out, nv_out)
 +                else:
 +                    ep = sharded_epoch_v2[0]
 +                    sharded_epoch_v2[0] = (ep + 1) & 0x7FFFFFFF
@@ -8705,11 +9341,98 @@ index 8a68f5e..1bf1638 100644
 +        orig_combine = mr_mod.combine_sampled_and_draft_tokens
 +        orig_prepare_attn = mr_mod.GPUModelRunner.prepare_attn
 +
++        seam_ext = (
++            None
++            if os.environ.get("HOPPER_NO_VERIFY_SEAM")
++            else _load_hopper_ext("hopper_verify_seam_v1")
++        )
++
++        # Defer _post_update_kernel into DSparkSpeculator.propose's
++        # seam_ext.post_update_and_dflash_prep_3grp(do_post_update=True) when safe!
++        if seam_ext is not None and hasattr(seam_ext, "post_update_and_dflash_prep_3grp"):
++            orig_sample_tokens = mr_mod.GPUModelRunner.sample_tokens
++            orig_postprocess_sampled = mr_mod.GPUModelRunner.postprocess_sampled
++
++            def _fast_postprocess_sampled(
++                self: Any,
++                idx_mapping: torch.Tensor,
++                sampled_tokens: torch.Tensor,
++                num_sampled: torch.Tensor,
++                num_rejected: torch.Tensor,
++                query_start_loc: torch.Tensor | None = None,
++                draft_tokens: torch.Tensor | None = None,
++            ) -> None:
++                if (
++                    getattr(self, "_hopper_allow_defer_pu", False)
++                    and draft_tokens is None
++                    and query_start_loc is not None
++                    and self.is_last_pp_rank
++                    and self.speculator is not None
++                    and hasattr(self.speculator, "_hopper_pending_post_update")
++                    and sampled_tokens.dtype == torch.int64
++                    and sampled_tokens.ndim == 2
++                    and sampled_tokens.stride(-1) == 1
++                ):
++                    output_bin_counts = self.sampler.penalties_state.output_bin_counts
++                    self.speculator._hopper_pending_post_update = (
++                        idx_mapping,
++                        self.req_states.num_computed_tokens.gpu,
++                        self.req_states.last_sampled_tokens,
++                        output_bin_counts,
++                        sampled_tokens,
++                        num_sampled,
++                        num_rejected,
++                        query_start_loc,
++                        self.req_states.all_token_ids.gpu,
++                        self.req_states.total_len.gpu,
++                    )
++                    return
++                orig_postprocess_sampled(
++                    self,
++                    idx_mapping,
++                    sampled_tokens,
++                    num_sampled,
++                    num_rejected,
++                    query_start_loc,
++                    draft_tokens,
++                )
++
++            def _fast_sample_tokens(self: Any, grammar_output: Any) -> Any:
++                can_defer = (
++                    not os.environ.get("HOPPER_NO_VERIFY_SEAM")
++                    and self.is_last_pp_rank
++                    and self.speculator is not None
++                    and hasattr(self.speculator, "_hopper_pending_post_update")
++                    and self.pcp_manager is None
++                )
++                self._hopper_allow_defer_pu = can_defer
++                try:
++                    return orig_sample_tokens(self, grammar_output)
++                finally:
++                    self._hopper_allow_defer_pu = False
++                    if self.speculator is not None:
++                        pu = getattr(self.speculator, "_hopper_pending_post_update", None)
++                        if pu is not None:
++                            self.speculator._hopper_pending_post_update = None
++                            from vllm.v1.worker.gpu.input_batch import (
++                                post_update as _vllm_post_update,
++                            )
++
++                            _vllm_post_update(*pu)
++
++            mr_mod.GPUModelRunner.postprocess_sampled = _fast_postprocess_sampled
++            mr_mod.GPUModelRunner.sample_tokens = _fast_sample_tokens
++
 +        prep_state: dict[str, Any] = {
 +            "active": False,
++            "runner": None,
 +            "expand": None,
 +            "pos_seq": None,
++            "deferred": None,
 +        }
++        h2d_cpu = torch.empty((4, 128), dtype=torch.int64, pin_memory=True)
++        h2d_gpu = torch.empty((4, 128), dtype=torch.int64, device=device)
++        h2d_slot = [0]
 +
 +        def _fast_expand_idx_mapping(
 +            idx_mapping: torch.Tensor,
@@ -8805,6 +9528,40 @@ index 8a68f5e..1bf1638 100644
 +                    and draft_tokens.dtype in (torch.int32, torch.int64)
 +                    and draft_tokens.stride(-1) == 1
 +                ):
++                    runner = prep_state["runner"]
++                    if (
++                        seam_ext is not None
++                        and hasattr(seam_ext, "prepare_target_step_fused")
++                        and runner is not None
++                        and runner.pcp_manager is None
++                        and runner.fast_prefill is None
++                        and runner.block_tables.num_kv_cache_groups > 0
++                        and runner.block_tables.cp_size == 1
++                        and draft_tokens.dtype == torch.int64
++                    ):
++                        prep_state["deferred"] = (
++                            input_ids,
++                            positions,
++                            seq_lens_full,
++                            idx_mapping,
++                            query_start_loc,
++                            cu_num_logits,
++                            num_comp,
++                            prefill_len,
++                            last_sampled_tokens,
++                            draft_tokens,
++                            eidx_out,
++                            elpos_out,
++                            int(total_num_logits),
++                            int(num_new_sampled_tokens),
++                            None,  # qsl_dst (already in place)
++                            None,  # is_padding (already filled)
++                        )
++                        return torch.empty(
++                            (total_num_logits,),
++                            dtype=torch.int64,
++                            device=input_ids.device,
++                        )
 +                    logger.info_once(
 +                        "DeepSeek-V4.1 Hopper: fused PDL prepare_decode_batch_meta active"
 +                    )
@@ -8846,20 +9603,218 @@ index 8a68f5e..1bf1638 100644
 +            )
 +
 +        def _fast_prepare_inputs(self: Any, *args: Any, **kwargs: Any) -> InputBatch:
++            prep_state["deferred"] = None
++            if (
++                seam_ext is not None
++                and hasattr(seam_ext, "prepare_target_step_fused")
++                and len(args) == 4
++                and not kwargs
++            ):
++                scheduler_output, batch_req_state, batch_desc, _ = args
++                num_reqs = len(batch_req_state.req_ids)
++                draft_tokens_sched = scheduler_output.scheduled_spec_decode_tokens
++                if (
++                    not batch_req_state.has_prefill
++                    and self.pcp_manager is None
++                    and self.adaptive_verification is None
++                    and self.fast_prefill is None
++                    and self.model_config.rswa_window is None
++                    and self.block_tables.num_kv_cache_groups > 0
++                    and self.block_tables.cp_size == 1
++                    and self.model_state.num_new_sampled_tokens_per_step == 1
++                    and draft_tokens_sched
++                    and 0 < num_reqs <= 16
++                    and self.req_states.draft_tokens.dtype == torch.int64
++                    and self.req_states.draft_tokens.stride(-1) == 1
++                    and self.input_buffers.input_ids.dtype == torch.int32
++                    and self.input_buffers.positions.dtype == torch.int64
++                    and self.input_buffers.seq_lens.dtype == torch.int32
++                    and self.input_buffers.query_start_loc.dtype == torch.int32
++                    and self.req_states.num_computed_tokens.gpu.dtype == torch.int32
++                    and self.req_states.prefill_len.gpu.dtype == torch.int32
++                    and self.req_states.last_sampled_tokens.dtype
++                    in (torch.int32, torch.int64)
++                ):
++                    import vllm.envs as _envs
++
++                    num_tokens = batch_req_state.num_tokens
++                    num_tokens_after_padding = max(num_tokens, batch_desc.num_tokens)
++                    req_ids = batch_req_state.req_ids
++                    num_scheduled_tokens_np = batch_req_state.num_scheduled_tokens
++                    idx_mapping_np = batch_req_state.idx_mapping_np
++                    num_draft_tokens_per_req = batch_req_state.num_draft_tokens_np
++                    if num_draft_tokens_per_req is None:
++                        num_draft_tokens_per_req = np.zeros(num_reqs, dtype=np.int32)
++                    total_num_draft_tokens = int(num_draft_tokens_per_req.sum())
++                    total_num_logits = num_reqs + total_num_draft_tokens
++                    num_logits_np = num_draft_tokens_per_req + 1
++                    cu_num_logits_np = np.empty(num_reqs + 1, dtype=np.int32)
++                    cu_num_logits_np[0] = 0
++                    np.cumsum(num_logits_np, out=cu_num_logits_np[1:])
++
++                    num_reqs_padded = batch_desc.num_reqs or num_reqs
++                    query_start_loc_np = np.empty(
++                        self.max_num_reqs + 1, dtype=np.int32
++                    )
++                    query_start_loc_np[0] = 0
++                    np.cumsum(
++                        num_scheduled_tokens_np,
++                        out=query_start_loc_np[1 : num_reqs + 1],
++                    )
++                    query_start_loc_np[num_reqs + 1 :] = num_tokens
++
++                    # Pack idx_mapping (i64) + cu_num_logits (i32) + query_start_loc (i32)
++                    # into ONE single 4-ring pinned H2D DMA (replaces 3x async_tensor_h2d + fill_)!
++                    slot = h2d_slot[0] & 3
++                    h2d_slot[0] += 1
++                    cpu_row = h2d_cpu[slot]
++                    gpu_row = h2d_gpu[slot]
++                    cpu_row[:num_reqs].numpy()[:] = idx_mapping_np
++                    off_cu = 2 * num_reqs
++                    off_qsl = off_cu + num_reqs + 1
++                    cpu_i32 = cpu_row.view(torch.int32).numpy()
++                    cpu_i32[off_cu:off_qsl] = cu_num_logits_np
++                    cpu_i32[off_qsl : off_qsl + num_reqs + 1] = query_start_loc_np[
++                        : num_reqs + 1
++                    ]
++                    n_i64 = (off_qsl + num_reqs + 2) // 2
++                    gpu_row[:n_i64].copy_(cpu_row[:n_i64], non_blocking=True)
++
++                    idx_mapping = gpu_row[:num_reqs]
++                    gpu_i32 = gpu_row.view(torch.int32)
++                    cu_num_logits = gpu_i32[off_cu:off_qsl]
++                    qsl_src = gpu_i32[off_qsl : off_qsl + num_reqs + 1]
++
++                    eidx = torch.empty(
++                        total_num_logits, dtype=torch.int64, device=self.device
++                    )
++                    elpos = torch.empty(
++                        total_num_logits, dtype=torch.int32, device=self.device
++                    )
++                    logits_placeholder = torch.empty(
++                        total_num_logits, dtype=torch.int64, device=self.device
++                    )
++                    is_padding = self.input_buffers.is_padding[
++                        :num_tokens_after_padding
++                    ]
++                    prep_state["deferred"] = (
++                        self.input_buffers.input_ids,
++                        self.input_buffers.positions,
++                        self.input_buffers.seq_lens,
++                        idx_mapping,
++                        qsl_src,
++                        cu_num_logits,
++                        self.req_states.num_computed_tokens.gpu,
++                        self.req_states.prefill_len.gpu,
++                        self.req_states.last_sampled_tokens,
++                        self.req_states.draft_tokens,
++                        eidx,
++                        elpos,
++                        int(total_num_logits),
++                        1,
++                        self.input_buffers.query_start_loc,
++                        is_padding if _envs.VLLM_MOE_SKIP_PADDING else None,
++                    )
++                    num_computed_tokens_np = self.req_states.num_computed_tokens_np[
++                        idx_mapping_np
++                    ]
++                    seq_lens_cpu_upper_bound_np = np.zeros(
++                        num_reqs_padded, dtype=np.int32
++                    )
++                    np.add(
++                        num_computed_tokens_np,
++                        num_scheduled_tokens_np,
++                        out=seq_lens_cpu_upper_bound_np[:num_reqs],
++                    )
++                    seq_lens_cpu_upper_bound = torch.from_numpy(
++                        seq_lens_cpu_upper_bound_np
++                    )
++                    logger.info_once(
++                        "DeepSeek-V4.1 Hopper: 1-H2D packed decode prepare_inputs active"
++                    )
++                    return InputBatch(
++                        req_ids=req_ids,
++                        num_reqs=num_reqs,
++                        num_reqs_after_padding=num_reqs_padded,
++                        idx_mapping=idx_mapping,
++                        idx_mapping_np=idx_mapping_np,
++                        expanded_idx_mapping=eidx,
++                        expanded_local_pos=elpos,
++                        num_scheduled_tokens=num_scheduled_tokens_np,
++                        num_tokens=num_tokens,
++                        num_tokens_after_padding=num_tokens_after_padding,
++                        num_draft_tokens=total_num_draft_tokens,
++                        num_draft_tokens_per_req=num_draft_tokens_per_req,
++                        num_admitted_draft_tokens=None,
++                        query_start_loc=self.input_buffers.query_start_loc,
++                        query_start_loc_np=query_start_loc_np,
++                        seq_lens=self.input_buffers.seq_lens[:num_reqs_padded],
++                        seq_lens_cpu_upper_bound=seq_lens_cpu_upper_bound,
++                        dcp_local_seq_lens=None,
++                        num_computed_tokens_np=num_computed_tokens_np,
++                        prefill_len_np=batch_req_state.prefill_len_np,
++                        num_computed_prefill_tokens_np=batch_req_state.num_computed_prefill_tokens_np,
++                        is_prefilling_np=batch_req_state.is_prefilling_np,
++                        has_prefill=False,
++                        prefill_runs_as_decode_np=batch_req_state.prefill_runs_as_decode_np,
++                        decode_graph_eligible=batch_req_state.decode_graph_eligible,
++                        max_seq_len_np=batch_req_state.max_seq_len_np,
++                        input_ids=self.input_buffers.input_ids[
++                            :num_tokens_after_padding
++                        ],
++                        positions=self.input_buffers.positions[
++                            :num_tokens_after_padding
++                        ],
++                        is_padding=is_padding,
++                        logits_indices=logits_placeholder,
++                        cu_num_logits=cu_num_logits,
++                        cu_num_logits_np=cu_num_logits_np,
++                        has_structured_output_reqs=scheduler_output.has_structured_output_requests,
++                        prompt_lens=None,
++                        fast_prefill=None,
++                        max_query_len=None,
++                    )
++
 +            prep_state["active"] = True
++            prep_state["runner"] = self
 +            prep_state["expand"] = None
 +            prep_state["pos_seq"] = None
++            prep_state["deferred"] = None
 +            try:
 +                return orig_prepare_inputs(self, *args, **kwargs)
++            except Exception:
++                prep_state["deferred"] = None
++                raise
 +            finally:
 +                prep_state["active"] = False
++                prep_state["runner"] = None
 +                prep_state["expand"] = None
 +                prep_state["pos_seq"] = None
 +
 +        def _fast_prepare_attn(
 +            self: Any, input_batch: InputBatch
 +        ) -> tuple[tuple[torch.Tensor, ...], torch.Tensor]:
++            deferred = prep_state["deferred"]
++            prep_state["deferred"] = None
 +            if self.pcp_manager is not None:
++                if deferred is not None:
++                    (
++                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
++                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
++                        d_qsl_dst, d_ispad,
++                    ) = deferred
++                    if d_qsl_dst is not None:
++                        d_qsl_dst[: d_qsl.shape[0]].copy_(d_qsl)
++                        d_qsl_dst[d_qsl.shape[0] :].fill_(int(input_batch.num_tokens))
++                        d_qsl = d_qsl_dst
++                    if d_ispad is not None:
++                        d_ispad[: int(input_batch.num_tokens)].fill_(False)
++                        d_ispad[int(input_batch.num_tokens) :].fill_(True)
++                    input_batch.logits_indices = rs_ext.prepare_decode_batch_meta_inplace(
++                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
++                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
++                        torch.cuda.current_stream(d_ids.device).cuda_stream,
++                    )
 +                return orig_prepare_attn(self, input_batch)
 +            bt = self.block_tables
 +            if (
@@ -8880,6 +9835,78 @@ index 8a68f5e..1bf1638 100644
 +                mask_sw = bt.has_sliding_window_groups and num_comp is not None
 +                if not mask_sw:
 +                    num_comp = bt.sliding_window_reach
++                if deferred is not None and seam_ext is not None:
++                    (
++                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
++                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
++                        d_qsl_dst, d_ispad,
++                    ) = deferred
++                    qsl_match = (
++                        d_qsl is input_batch.query_start_loc
++                        or d_qsl_dst is input_batch.query_start_loc
++                    )
++                    if (
++                        d_idx is input_batch.idx_mapping
++                        and qsl_match
++                        and (not mask_sw or d_nc is num_comp)
++                    ):
++                        logger.info_once(
++                            "DeepSeek-V4.1 Hopper: 1-kernel prepare_target_step_fused active (meta + bt + slots + qsl)"
++                        )
++                        input_batch.logits_indices = seam_ext.prepare_target_step_fused(
++                            None,
++                            d_dt,
++                            d_ispad,
++                            int(input_batch.num_tokens),
++                            int(input_batch.num_tokens_after_padding),
++                            d_ids,
++                            d_pos,
++                            d_seql,
++                            d_idx,
++                            d_qsl,
++                            d_cu,
++                            d_nc,
++                            d_pfl,
++                            d_ls,
++                            d_eo,
++                            d_elo,
++                            d_tot,
++                            d_nns,
++                            bt.block_table_ptrs,
++                            bt.input_block_table_ptrs,
++                            bt.block_table_strides,
++                            bt.num_blocks.gpu,
++                            bt.sliding_window_reach,
++                            bt.block_sizes_tensor,
++                            bt.slot_mapping_enabled,
++                            bt.slot_mappings,
++                            bt.num_kv_cache_groups,
++                            num_rows,
++                            bt_mod.PAD_SLOT_ID,
++                            mask_sw,
++                            torch.cuda.current_stream(d_ids.device).cuda_stream,
++                            d_qsl_dst,
++                        )
++                        block_tables = tuple(
++                            t[:num_reqs_padded] for t in bt.input_block_tables
++                        )
++                        slot_mappings = bt.slot_mappings[
++                            :, : input_batch.num_tokens_after_padding
++                        ]
++                        return block_tables, slot_mappings
++                    # Fallback if mismatch: materialize deferred meta first
++                    if d_qsl_dst is not None:
++                        d_qsl_dst[: d_qsl.shape[0]].copy_(d_qsl)
++                        d_qsl_dst[d_qsl.shape[0] :].fill_(int(input_batch.num_tokens))
++                        d_qsl = d_qsl_dst
++                    if d_ispad is not None:
++                        d_ispad[: int(input_batch.num_tokens)].fill_(False)
++                        d_ispad[int(input_batch.num_tokens) :].fill_(True)
++                    input_batch.logits_indices = rs_ext.prepare_decode_batch_meta_inplace(
++                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
++                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
++                        torch.cuda.current_stream(d_ids.device).cuda_stream,
++                    )
 +                logger.info_once(
 +                    "DeepSeek-V4.1 Hopper: fused PDL prepare_attn (gather_bt_and_slots) active"
 +                )
@@ -8924,7 +9951,7 @@ index 8a68f5e..1bf1638 100644
  def padded_decode_batch(
      key: GraphKey, input_buffers: InputBuffers, max_model_len: int
  ) -> InputBatch:
-@@ -93,9 +1149,185 @@ class DeepseekV41MetadataGraphModelState(DeepseekV41ModelState):
+@@ -93,9 +1566,185 @@
          self._req_states: RequestState | None = None
          # The gather's side stream and the event recorded after it.
          self._lookback_side: tuple[torch.cuda.Stream, torch.cuda.Event] | None = None
@@ -9110,7 +10137,7 @@ index 8a68f5e..1bf1638 100644
  
      def initialize_kv_cache(
          self, kv_cache_config: KVCacheConfig, block_tables: BlockTables
-@@ -119,17 +1351,27 @@ class DeepseekV41MetadataGraphModelState(DeepseekV41ModelState):
+@@ -119,17 +1768,27 @@
          self._req_states = req_states
          return super().prepare_inputs(input_batch, req_states)
  
@@ -9144,7 +10171,14 @@ index 8a68f5e..1bf1638 100644
          with torch.cuda.stream(stream):
              super()._fill_lookback(input_batch, self._req_states)
          event.record(stream)
-@@ -182,9 +1424,12 @@ class DeepseekV41MetadataGraphModelState(DeepseekV41ModelState):
+@@ -177,14 +1836,19 @@
+                     kv_cache_config,
+                     **kwargs,
+                 ),
++                input_batch=input_batch,
++                slot_mappings=slot_mappings,
+             )
+         if not for_capture and self.graphs.can_record(attn_groups):
              key = self.graphs.key(input_batch, cudagraph_mode)
              if key is not None:
                  assert ubatch_idx == 0
@@ -9158,11 +10192,10 @@ index 8a68f5e..1bf1638 100644
                      return attn_metadata
          return build(
              input_batch,
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py
-index c359361..1e5f66a 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py
-@@ -47,9 +47,10 @@ the per-call choice depends only on the padded batch shape, which tensor
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py	2026-12-21 11:01:22.786341688 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov.py	2026-12-21 11:01:22.784463530 +0000
+@@ -47,9 +47,10 @@
  parallelism keeps identical across ranks; a rank that diverges hangs.
  """
  
@@ -9174,7 +10207,7 @@ index c359361..1e5f66a 100644
  
  import torch
  import torch.distributed as dist
-@@ -73,14 +74,37 @@ from vllm.v1.worker.gpu.sample.gumbel import (
+@@ -73,14 +74,37 @@
  
  logger = init_logger(__name__)
  
@@ -9214,7 +10247,7 @@ index c359361..1e5f66a 100644
  NOISE_BLOCK = 1024
  DTYPES = (torch.bfloat16, torch.float32)  # base logits and cache
  
-@@ -114,7 +138,12 @@ def _shard_noise_kernel(
+@@ -114,7 +138,12 @@
  
  @cache
  def _kernel(
@@ -9228,7 +10261,7 @@ index c359361..1e5f66a 100644
  ):
      """The CuTe DSL chain kernel compiled for a device, `steps` draft
      positions and the base-logits and cache dtypes. Its 512-thread CTA fits one
-@@ -122,7 +151,7 @@ def _kernel(
+@@ -122,7 +151,7 @@
      cooperative grid is always co-resident."""
      import cutlass
      import cutlass.cute as cute
@@ -9237,7 +10270,7 @@ index c359361..1e5f66a 100644
      from cutlass.cute.runtime import make_fake_stream
  
      from .sharded_markov_cute import ShardedMarkovSample
-@@ -131,12 +160,17 @@ def _kernel(
+@@ -131,12 +160,17 @@
      address = Int64(0)
      with torch.accelerator.device_index(device_index):
          return cute.compile(
@@ -9256,7 +10289,7 @@ index c359361..1e5f66a 100644
              Int32(1),
              make_fake_stream(),
          )
-@@ -163,8 +197,8 @@ def unsupported_reason(
+@@ -163,8 +197,8 @@
      depends on configuration only, so every rank reaches the same answer."""
      if world not in (1, 2, 4, MAX_RANKS):
          return f"a tensor-parallel size of {world}"
@@ -9267,7 +10300,7 @@ index c359361..1e5f66a 100644
      if not 1 <= num_steps <= MAX_STEPS:
          return f"{num_steps} draft positions"
      if vocab_size > MAX_VOCAB or vocab_size % (16 * world) != 0:
-@@ -246,17 +280,47 @@ class DSparkShardedMarkovSampler:
+@@ -246,17 +280,47 @@
          self.device_index = (
              torch.accelerator.current_device_index() if index is None else index
          )
@@ -9318,7 +10351,7 @@ index c359361..1e5f66a 100644
          )
          self._peer_buffer, peer_pointers = self._allocate_peer_buffer(size)
          self.peers = torch.tensor(peer_pointers, dtype=torch.int64, device=device)
-@@ -374,13 +438,20 @@ class DSparkShardedMarkovSampler:
+@@ -374,13 +438,20 @@
          assert logits_cache.stride(0) * element % 16 == 0
          assert logits_cache.stride(1) * element % 16 == 0
          import cuda.bindings.driver as cuda
@@ -9341,7 +10374,7 @@ index c359361..1e5f66a 100644
          )
          kernel(
              Int64(base_logits.data_ptr()),
-@@ -407,6 +478,9 @@ class DSparkShardedMarkovSampler:
+@@ -407,6 +478,9 @@
              Int32(rows),
              Int32(self.max_rows),
              Int64(self.timeout_ns),
@@ -9351,7 +10384,7 @@ index c359361..1e5f66a 100644
              Int32(self.ctas),
              cuda.CUstream(torch.cuda.current_stream(self.device).cuda_stream),
          )
-@@ -457,13 +531,179 @@ def make_sharded_sampler(
+@@ -457,13 +531,179 @@
      assert sampler is not None
      logger.info(
          "Sharded DSpark Markov sampling on %d ranks for batches of up to %d "
@@ -9532,7 +10565,7 @@ index c359361..1e5f66a 100644
  class ShardedMarkovSampling:
      """The DSpark draft model's `sample_sequential` hook: the sharded chain
      for the batches it takes, `fallback` (the fused loop) for the others.
-@@ -477,10 +717,12 @@ class ShardedMarkovSampling:
+@@ -477,10 +717,12 @@
          sharded: DSparkShardedMarkovSampler,
          fallback: "Callable[[DSparkSpeculator, int, torch.Tensor], bool]",
          local_logits: bool,
@@ -9545,7 +10578,7 @@ index c359361..1e5f66a 100644
  
      def __call__(
          self, spec: "DSparkSpeculator", num_reqs: int, head_hidden: torch.Tensor
-@@ -488,6 +730,8 @@ class ShardedMarkovSampling:
+@@ -488,6 +730,8 @@
          """Draw the draft tokens of `num_reqs` request rows (the padded
          batch, the same on every rank) into `spec.draft_tokens` and cache
          their logits; returns True, as the fused loop does."""
@@ -9554,7 +10587,7 @@ index c359361..1e5f66a 100644
          sharded = self.sharded
          if not sharded.supports_batch(num_reqs):
              return self.fallback(spec, num_reqs, head_hidden)
-@@ -538,4 +782,35 @@ def build_sharded_markov_sampling(
+@@ -538,4 +782,35 @@
      if sharded is None:
          return fused
      local_logits = sharded.accepts_shard(model.draft_logits_shard())
@@ -9591,11 +10624,10 @@ index c359361..1e5f66a 100644
 +            if not _all_ranks_true(tp_group.cpu_group, dtail is not None):
 +                dtail = None
 +    return ShardedMarkovSampling(sharded, fused, local_logits, dtail=dtail)
-diff --git a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py
-index 236c307..f9c8186 100644
---- a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py
-+++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py
-@@ -66,14 +66,14 @@ RANK_DIM = 256
+diff -ruN a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py
+--- a/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py	2026-12-21 11:01:22.790644788 +0000
++++ b/vllm/models/deepseek_v41/nvidia/specialized_decode/sampling/sharded_markov_cute.py	2026-12-21 11:01:22.788631797 +0000
+@@ -66,14 +66,14 @@
  CHUNKS = RANK_DIM // 32  # 16-byte head vectors per lane and row
  WARPS = 16
  THREADS = WARPS * 32
@@ -9614,7 +10646,7 @@ index 236c307..f9c8186 100644
  TAG_BITS = 15
  TAG_MASK = (1 << TAG_BITS) - 1
  INDEX_BITS = 17
-@@ -444,13 +444,22 @@ class ShardedMarkovSample:
+@@ -444,13 +444,22 @@
      logits of `base_dtype` and a draft-logits cache of `cache_dtype`
      (`cutlass.BFloat16` or `cutlass.Float32`)."""
  
@@ -9638,7 +10670,7 @@ index 236c307..f9c8186 100644
          # A 16-row tile of logits is this many 16-byte vectors of this many
          # elements.
          self.vector_elements = 16 // self.cache_bytes
-@@ -483,6 +492,9 @@ class ShardedMarkovSample:
+@@ -483,6 +492,9 @@
          rows: Int32,
          max_rows: Int32,
          timeout_ns: Int64,
@@ -9648,7 +10680,7 @@ index 236c307..f9c8186 100644
          ctas: Int32,
          stream: cuda.CUstream,
      ):
-@@ -512,6 +524,9 @@ class ShardedMarkovSample:
+@@ -512,6 +524,9 @@
              rows,
              max_rows,
              timeout_ns,
@@ -9658,7 +10690,7 @@ index 236c307..f9c8186 100644
          ).launch(
              grid=(ctas, 1, 1), block=[THREADS, 1, 1], stream=stream, cooperative=True
          )
-@@ -609,6 +624,9 @@ class ShardedMarkovSample:
+@@ -609,6 +624,9 @@
          rows: Int32,
          max_rows: Int32,
          timeout_ns: Int64,
@@ -9668,7 +10700,7 @@ index 236c307..f9c8186 100644
      ):
          """One CTA of 16 warps; see the module docstring."""
          steps = self.steps
-@@ -731,11 +749,18 @@ class ShardedMarkovSample:
+@@ -731,11 +749,18 @@
  
          best = cute.make_rmem_tensor((2,), Uint64)
          temp = cute.make_rmem_tensor((2,), Float32)
@@ -9687,7 +10719,7 @@ index 236c307..f9c8186 100644
                  if 2 * t + col < rows:
                      state = load_scalar(
                          idx_mapping + Int64((2 * t + col) * steps + step) * 8,
-@@ -746,6 +771,13 @@ class ShardedMarkovSample:
+@@ -746,6 +771,13 @@
                          temp[col] = load_scalar(
                              temperature + state * 4, "ld.global.f32", Float32
                          )
@@ -9701,7 +10733,7 @@ index 236c307..f9c8186 100644
              best[0] = Uint64(0)
              best[1] = Uint64(0)
              for tile in cutlass.range(first_tile, tiles, stride, unroll=1):
-@@ -805,9 +837,13 @@ class ShardedMarkovSample:
+@@ -805,9 +837,13 @@
                                      noise, r, step, row, vocab_local
                                  )
                              # The bias GEMM's BF16 output, then the eager add's
@@ -9716,7 +10748,7 @@ index 236c307..f9c8186 100644
                              if cutlass.const_expr(self.cache_bf16):
                                  value = round_bf16(value)
                              tile_logits[warp, r, g + 8 * half] = value.to(
-@@ -850,16 +886,17 @@ class ShardedMarkovSample:
+@@ -850,16 +886,17 @@
                              * cache_bytes,
                              packed,
                          )
@@ -9744,7 +10776,7 @@ index 236c307..f9c8186 100644
                  cute.arch.sync_warp()
              if step + 1 < steps and resident:
                  self.load_inputs(
-@@ -904,8 +941,11 @@ class ShardedMarkovSample:
+@@ -904,8 +941,11 @@
                  if lane == 0:
                      # The last step's fence also publishes this CTA's peer
                      # stores of every step before its arrival is counted.
@@ -9758,7 +10790,7 @@ index 236c307..f9c8186 100644
                      else:
                          fence("gl")
                      arrived = atomic(
-@@ -950,8 +990,9 @@ class ShardedMarkovSample:
+@@ -950,8 +990,9 @@
                          # scope) the logits this rank pushed to its peers; a
                          # system fence on the other steps would wait for those
                          # stores to drain.
@@ -9770,7 +10802,7 @@ index 236c307..f9c8186 100644
                          store_scalar(
                              self.peer_base(peers, other_rank) + (record + rank) * 8,
                              (mine << TAG_BITS) | Uint64(tag),
-@@ -966,15 +1007,21 @@ class ShardedMarkovSample:
+@@ -966,15 +1007,21 @@
                          step,
                          other_rank,
                      )
@@ -9801,7 +10833,7 @@ index 236c307..f9c8186 100644
                  for level in cutlass.range_constexpr(3):
                      if (1 << level) < world:
                          found = max_u64(found, shuffle_xor_u64(found, 1 << level))
-@@ -998,45 +1045,46 @@ class ShardedMarkovSample:
+@@ -998,45 +1045,46 @@
                  store_shared_v4(embedding + warp * ROW_BYTES + lane * 16, next_words)
              cute.arch.sync_threads()
  
@@ -9885,20 +10917,20 @@ index 236c307..f9c8186 100644
  
          if thread == 0:
              fence("gl")
-diff --git a/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py b/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py
-index 2aeafb2..c8fa293 100644
---- a/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py
-+++ b/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py
-@@ -89,6 +89,8 @@ class DSparkSpeculator(DFlashSpeculator):
+diff -ruN a/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py b/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py
+--- a/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py	2026-12-21 11:01:22.794826927 +0000
++++ b/vllm/v1/worker/gpu/spec_decode/dspark/speculator.py	2026-12-21 11:01:22.792745774 +0000
+@@ -89,6 +89,9 @@
  
          # Whether the markov bias is fused into the Gumbel sample kernel.
          self._fuse_markov_bias: bool = False
 +        self._hopper_meta_stream = torch.cuda.Stream(device=device)
 +        self._hopper_meta_events = (torch.cuda.Event(), torch.cuda.Event())
++        self._hopper_pending_post_update: tuple[Any, ...] | None = None
  
      def load_model(self, target_model: torch.nn.Module) -> None:
          super().load_model(target_model)
-@@ -485,6 +487,392 @@ class DSparkSpeculator(DFlashSpeculator):
+@@ -485,6 +488,437 @@
                  num_reqs, n_spec
              )
  
@@ -9967,6 +10999,18 @@ index 2aeafb2..c8fa293 100644
 +        from vllm.models.deepseek_v41.nvidia.quantization import _load_hopper_ext
 +        from vllm.v1.worker.gpu.spec_decode.dflash import speculator as df_mod
 +
++        pending_pu = getattr(self, "_hopper_pending_post_update", None)
++        self._hopper_pending_post_update = None
++
++        def _flush_pending_pu() -> None:
++            nonlocal pending_pu
++            if pending_pu is not None:
++                from vllm.v1.worker.gpu.input_batch import post_update as _vllm_post_update
++
++                pu = pending_pu
++                pending_pu = None
++                _vllm_post_update(*pu)
++
 +        rs_ext = (
 +            None
 +            if _os.environ.get("HOPPER_NO_REJ")
@@ -9982,6 +11026,7 @@ index 2aeafb2..c8fa293 100644
 +            and self._context_slot_mappings.dtype == torch.int64
 +        )
 +        if not can_fuse_3grp:
++            _flush_pending_pu()
 +            return super().propose(
 +                input_batch,
 +                attn_metadata,
@@ -10093,19 +11138,50 @@ index 2aeafb2..c8fa293 100644
 +            assert aux_hidden_states is not None and self._aux_staging is not None
 +            num_context = self._num_graph_context_tokens(batch_desc.num_reqs)
 +            fused_aux_rows = min(num_target_tokens, num_context)
++            do_pu = False
++            pu_num_comp = num_sampled
++            pu_last_samp = last_sampled
++            pu_obc = None
++            pu_samp_toks = last_sampled
++            pu_all_toks = num_sampled
++            pu_tot_len = num_sampled
++            if (
++                pending_pu is not None
++                and pending_pu[0] is input_batch.idx_mapping
++                and pending_pu[5] is num_sampled
++                and pending_pu[6] is num_rejected
++                and pending_pu[7] is input_batch.query_start_loc
++                and pending_pu[1].dtype == torch.int32
++                and pending_pu[2].dtype == torch.int64
++                and pending_pu[4].dtype == torch.int64
++                and pending_pu[8].dtype == torch.int32
++                and pending_pu[9].dtype == torch.int32
++                and (pending_pu[3] is None or pending_pu[3].dtype == torch.int32)
++            ):
++                do_pu = True
++                pu_num_comp = pending_pu[1]
++                pu_last_samp = pending_pu[2]
++                pu_obc = pending_pu[3]
++                pu_samp_toks = pending_pu[4]
++                pu_all_toks = pending_pu[8]
++                pu_tot_len = pending_pu[9]
++                pending_pu = None
++            else:
++                _flush_pending_pu()
 +            logger.info_once(
-+                "DeepSeek-V4.1 Hopper DSpark: fused prepare_dflash_inputs_3grp + 3-way aux_cat active"
++                "DeepSeek-V4.1 Hopper DSpark: fused prepare_dflash_inputs_3grp + 3-way aux_cat active (post_update=%s)",
++                do_pu,
 +            )
 +            seam_ext.post_update_and_dflash_prep_3grp(
-+                num_sampled,  # unused when do_post_update=False
-+                last_sampled,
-+                None,
-+                last_sampled,  # unused when do_post_update=False
++                pu_num_comp,
++                pu_last_samp,
++                pu_obc,
++                pu_samp_toks,
 +                num_sampled,
 +                num_rejected,
-+                num_sampled,  # unused when do_post_update=False
-+                num_sampled,  # unused when do_post_update=False
-+                False,
++                pu_all_toks,
++                pu_tot_len,
++                do_pu,
 +                self.input_buffers.input_ids,
 +                self.input_buffers.positions,
 +                self.input_buffers.is_padding,
@@ -10154,6 +11230,7 @@ index 2aeafb2..c8fa293 100644
 +                torch.cuda.current_stream(self.device).cuda_stream,
 +            )
 +        else:
++            _flush_pending_pu()
 +            logger.info_once(
 +                "DeepSeek-V4.1 Hopper DSpark: fused 3-group prepare_dflash_inputs_3grp active"
 +            )
@@ -10291,11 +11368,10 @@ index 2aeafb2..c8fa293 100644
      def _generate_draft(
          self,
          num_reqs: int,
-diff --git a/vllm/v1/worker/gpu/spec_decode/dspark/utils.py b/vllm/v1/worker/gpu/spec_decode/dspark/utils.py
-index 6db3c6a..088aed0 100644
---- a/vllm/v1/worker/gpu/spec_decode/dspark/utils.py
-+++ b/vllm/v1/worker/gpu/spec_decode/dspark/utils.py
-@@ -153,4 +153,7 @@ def load_dspark_model(target_model: nn.Module, vllm_config: VllmConfig) -> nn.Mo
+diff -ruN a/vllm/v1/worker/gpu/spec_decode/dspark/utils.py b/vllm/v1/worker/gpu/spec_decode/dspark/utils.py
+--- a/vllm/v1/worker/gpu/spec_decode/dspark/utils.py	2026-12-21 11:01:22.799032086 +0000
++++ b/vllm/v1/worker/gpu/spec_decode/dspark/utils.py	2026-12-21 11:01:22.796809047 +0000
+@@ -153,4 +153,7 @@
          can_share=draft_output_vocab_size == target_vocab_size,
      )
  

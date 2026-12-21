@@ -333,7 +333,15 @@ def _dense_decode_sm90(
         topk_indices_buffer[rows:num_tokens] = -1
     out_r2 = torch.empty((rows, max_model_len), dtype=torch.float32, device=q_fp8.device)
     st_ptr = torch.cuda.current_stream(q_fp8.device).cuda_stream
-    bt = decode.block_table[: decode.decode_lens.shape[0]]
+    bt = (
+        meta.block_table[: int(meta.num_decodes)]
+        if (
+            decode.block_table.shape[0] == rows
+            and next_n > 1
+            and meta.block_table is not None
+        )
+        else decode.block_table[: decode.decode_lens.shape[0]]
+    )
     hd.dense_mqa_logits(
         q_fp8[:rows].contiguous(),
         kv_u8,
@@ -423,7 +431,15 @@ def _candidate_source(
                         (r_rows,), dtype=torch.int32, device=q_fp8.device
                     )
                     st_ptr = torch.cuda.current_stream(q_fp8.device).cuda_stream
-                    bt = decode.block_table[: decode.decode_lens.shape[0]]
+                    bt = (
+                        meta.block_table[: int(meta.num_decodes)]
+                        if (
+                            decode.block_table.shape[0] == r_rows
+                            and next_n > 1
+                            and meta.block_table is not None
+                        )
+                        else decode.block_table[: decode.decode_lens.shape[0]]
+                    )
                     hd.dense_mqa_logits(
                         q_fp8[:r_rows].contiguous(),
                         kv_u8,

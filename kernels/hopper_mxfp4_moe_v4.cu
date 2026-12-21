@@ -117,6 +117,17 @@ __device__ __forceinline__ void st_global_u32(uint32_t* ptr, uint32_t val) {
     asm volatile("st.global.u32 [%0], %1;\n" :: "l"(ptr), "r"(val) : "memory");
 }
 
+__device__ __forceinline__ void stmc_bf16x4(uint64_t addr, uint32_t w0, uint32_t w1) {
+#if __CUDA_ARCH__ >= 900
+    asm volatile(
+        "multimem.st.relaxed.sys.global.v2.bf16x2 [%0], {%1, %2};\n"
+        :: "l"(addr), "r"(w0), "r"(w1) : "memory"
+    );
+#else
+    *reinterpret_cast<uint2*>(addr) = make_uint2(w0, w1);
+#endif
+}
+
 __device__ __forceinline__ void stmc_bf16x8(uint64_t addr, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) {
 #if __CUDA_ARCH__ >= 900
     asm volatile(
@@ -283,18 +294,14 @@ static_assert(sizeof(RouteRecord) <= 16384, "RouteRecord must fit before +16384 
 // ============================================================================
 
 // Standalone prescale + uint4-pack kernel (used on prero path for max_routes > 12).
-// Calls pdl_wait() FIRST so any preceding router_topk_route kernel has 100% committed
-// RouteRecord before launching dependent W13 CTAs via pdl_launch_dependents().
+// Runs in parallel with 1-CTA router_topk_route (x_bf16 was committed before router_gemm!),
+// then waits on pdl_wait() so RouteRecord is 100% committed before triggering W13!
 __global__ void __launch_bounds__(640)
 prescale_x_pack_kernel(
     const uint16_t* __restrict__ x_bf16,
     uint4* __restrict__ x_fp16_pk,
     float* __restrict__ x_inv
 ) {
-    pdl_wait();
-    // Every CTA must signal launch_dependents (SM90a PDL requires all CTAs to signal before launching W13)!
-    if (threadIdx.x == 0) pdl_launch_dependents();
-
     const int tok = blockIdx.x;
     const int tid = threadIdx.x;
     const uint4 v = reinterpret_cast<const uint4*>(x_bf16 + (int64_t)tok * 5120)[tid];
@@ -344,6 +351,10 @@ prescale_x_pack_kernel(
     uint32_t b2 = __shfl_sync(0xffffffffu, p2, src_hi), b3 = __shfl_sync(0xffffffffu, p3, src_hi);
     x_fp16_pk[((int64_t)tok * 80 + kb) * 8 + g8] =
         use_hi ? make_uint4(a2, a3, b2, b3) : make_uint4(a0, a1, b0, b1);
+    __syncthreads();
+    pdl_wait();
+    // Every CTA must signal launch_dependents (SM90a PDL requires all CTAs to signal before launching W13)!
+    if (tid == 0) pdl_launch_dependents();
 }
 
 // Fused build_route_record (CTA 0) + prescale_x_pack (CTAs 1..M) on non-prero path!
@@ -608,6 +619,7 @@ hopper_mxfp4_humming_v4_w13_kernel(
     const int32_t* __restrict__ w13,
     const uint8_t* __restrict__ s13,
     const float* __restrict__ s13_2,
+    int s13_2_stride,
     const RouteRecord* __restrict__ rec,
     float* __restrict__ inter13_splits,
     int max_routes
@@ -709,7 +721,8 @@ hopper_mxfp4_humming_v4_w13_kernel(
     }
     __syncthreads();
 
-    const float sc_e = s13_2[expert] * 64.0f;
+    const float sc_e = (s13_2_stride == 0) ? (s13_2[expert] * 64.0f) : 64.0f;
+    const float* s13_2_row = (s13_2_stride > 0) ? (s13_2 + (int64_t)expert * s13_2_stride + nb * 64) : nullptr;
     const int64_t sp_base = (int64_t)split * max_routes * N_TOTAL;
     for (int idx = tid; idx < cnt * 16; idx += 32 * WARPS_K) {
         int row = idx >> 4, col4 = (idx & 15) << 2;
@@ -727,7 +740,12 @@ hopper_mxfp4_humming_v4_w13_kernel(
         int tok = rec->tile_token[tile_idx * 8 + row];
         int rte = rec->tile_route[tile_idx * 8 + row];
         float sc = sc_e * x_inv[tok];
-        v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        if (s13_2_row != nullptr) {
+            float4 s4 = *reinterpret_cast<const float4*>(s13_2_row + col4);
+            v.x *= sc * s4.x; v.y *= sc * s4.y; v.z *= sc * s4.z; v.w *= sc * s4.w;
+        } else {
+            v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        }
         *reinterpret_cast<float4*>(inter13_splits + sp_base + (int64_t)rte * N_TOTAL + nb * 64 + col4) = v;
     }
     __syncthreads();
@@ -743,6 +761,7 @@ hopper_mxfp4_humming_v4_w13_32r_kernel(
     const int32_t* __restrict__ w13,
     const uint8_t* __restrict__ s13,
     const float* __restrict__ s13_2,
+    int s13_2_stride,
     const RouteRecord* __restrict__ rec,
     float* __restrict__ inter13_splits,
     int max_routes
@@ -808,7 +827,8 @@ hopper_mxfp4_humming_v4_w13_32r_kernel(
         smem[wk][2 * q + 1][16 + r] = a11; smem[wk][2 * q + 1][24 + r] = a13;
     }
     __syncthreads();
-    const float sc_e = s13_2[expert] * 64.0f;
+    const float sc_e = (s13_2_stride == 0) ? (s13_2[expert] * 64.0f) : 64.0f;
+    const float* s13_2_row = (s13_2_stride > 0) ? (s13_2 + (int64_t)expert * s13_2_stride + nb32 * 32) : nullptr;
     const int64_t sp_base = (int64_t)split * max_routes * N_TOTAL;
     for (int idx = tid; idx < cnt * 8; idx += 32 * WARPS_K) {
         int row = idx >> 3, col4 = (idx & 7) << 2;
@@ -821,7 +841,12 @@ hopper_mxfp4_humming_v4_w13_32r_kernel(
         int tok = rec->tile_token[tile_idx * 8 + row];
         int rte = rec->tile_route[tile_idx * 8 + row];
         float sc = sc_e * x_inv[tok];
-        v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        if (s13_2_row != nullptr) {
+            float4 s4 = *reinterpret_cast<const float4*>(s13_2_row + col4);
+            v.x *= sc * s4.x; v.y *= sc * s4.y; v.z *= sc * s4.z; v.w *= sc * s4.w;
+        } else {
+            v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        }
         *reinterpret_cast<float4*>(inter13_splits + sp_base + (int64_t)rte * N_TOTAL + nb32 * 32 + col4) = v;
     }
     __syncthreads();
@@ -837,6 +862,7 @@ hopper_mxfp4_humming_v4_w13_nopre_32r_kernel(
     const int32_t* __restrict__ w13,
     const uint8_t* __restrict__ s13,
     const float* __restrict__ s13_2,
+    int s13_2_stride,
     const RouteRecord* __restrict__ rec,
     float* __restrict__ inter13_splits,
     int max_routes
@@ -904,7 +930,8 @@ hopper_mxfp4_humming_v4_w13_nopre_32r_kernel(
         smem[wk][2 * q + 1][16 + r] = a11; smem[wk][2 * q + 1][24 + r] = a13;
     }
     __syncthreads();
-    const float sc = s13_2[expert] * 8.0f; // 64.0f / 8.0f (compensates 8x activation prescale)
+    const float sc = (s13_2_stride == 0) ? (s13_2[expert] * 8.0f) : 8.0f; // 64.0f / 8.0f (compensates 8x activation prescale)
+    const float* s13_2_row = (s13_2_stride > 0) ? (s13_2 + (int64_t)expert * s13_2_stride + nb32 * 32) : nullptr;
     const int64_t sp_base = (int64_t)split * max_routes * N_TOTAL;
     for (int idx = tid; idx < cnt * 8; idx += 32 * WARPS_K) {
         int row = idx >> 3, col4 = (idx & 7) << 2;
@@ -914,7 +941,12 @@ hopper_mxfp4_humming_v4_w13_nopre_32r_kernel(
             v.x += smem[w][row][col4]; v.y += smem[w][row][col4 + 1];
             v.z += smem[w][row][col4 + 2]; v.w += smem[w][row][col4 + 3];
         }
-        v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        if (s13_2_row != nullptr) {
+            float4 s4 = *reinterpret_cast<const float4*>(s13_2_row + col4);
+            v.x *= sc * s4.x; v.y *= sc * s4.y; v.z *= sc * s4.z; v.w *= sc * s4.w;
+        } else {
+            v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        }
         int rte = rec->tile_route[tile_idx * 8 + row];
         *reinterpret_cast<float4*>(inter13_splits + sp_base + (int64_t)rte * N_TOTAL + nb32 * 32 + col4) = v;
     }
@@ -930,6 +962,7 @@ hopper_mxfp4_humming_v4_w13_nopre_64r_kernel(
     const int32_t* __restrict__ w13,
     const uint8_t* __restrict__ s13,
     const float* __restrict__ s13_2,
+    int s13_2_stride,
     const RouteRecord* __restrict__ rec,
     float* __restrict__ inter13_splits,
     int max_routes
@@ -1011,7 +1044,8 @@ hopper_mxfp4_humming_v4_w13_nopre_64r_kernel(
         smem[wk][2 * q + 1][48 + r] = a31; smem[wk][2 * q + 1][56 + r] = a33;
     }
     __syncthreads();
-    const float sc = s13_2[expert] * 8.0f;
+    const float sc = (s13_2_stride == 0) ? (s13_2[expert] * 8.0f) : 8.0f;
+    const float* s13_2_row = (s13_2_stride > 0) ? (s13_2 + (int64_t)expert * s13_2_stride + nb * 64) : nullptr;
     const int64_t sp_base = (int64_t)split * max_routes * N_TOTAL;
     for (int idx = tid; idx < cnt * 16; idx += 32 * WARPS_K) {
         int row = idx >> 4, col4 = (idx & 15) << 2;
@@ -1021,7 +1055,12 @@ hopper_mxfp4_humming_v4_w13_nopre_64r_kernel(
             v.x += smem[w][row][col4]; v.y += smem[w][row][col4 + 1];
             v.z += smem[w][row][col4 + 2]; v.w += smem[w][row][col4 + 3];
         }
-        v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        if (s13_2_row != nullptr) {
+            float4 s4 = *reinterpret_cast<const float4*>(s13_2_row + col4);
+            v.x *= sc * s4.x; v.y *= sc * s4.y; v.z *= sc * s4.z; v.w *= sc * s4.w;
+        } else {
+            v.x *= sc; v.y *= sc; v.z *= sc; v.w *= sc;
+        }
         int rte = rec->tile_route[tile_idx * 8 + row];
         *reinterpret_cast<float4*>(inter13_splits + sp_base + (int64_t)rte * N_TOTAL + nb * 64 + col4) = v;
     }
@@ -1200,6 +1239,7 @@ hopper_mxfp4_humming_v4_w2_kernel(
     const int32_t* __restrict__ w2,
     const uint8_t* __restrict__ s2,
     const float* __restrict__ s2_2,
+    int s2_2_stride,
     const RouteRecord* __restrict__ rec,
     uint16_t* __restrict__ out_permuted
 ) {
@@ -1278,7 +1318,8 @@ hopper_mxfp4_humming_v4_w2_kernel(
     }
     __syncthreads();
 
-    const float sc_e = s2_2[expert] * 64.0f;
+    const float sc_e = (s2_2_stride == 0) ? (s2_2[expert] * 64.0f) : 64.0f;
+    const float* s2_2_row = (s2_2_stride > 0) ? (s2_2 + (int64_t)expert * s2_2_stride + nb * 64) : nullptr;
     for (int idx = tid; idx < cnt * 32; idx += 32 * WARPS_K) {
         int row = idx >> 5, col2 = (idx & 31) << 1;
         float v0 = smem[0][row][col2], v1 = smem[0][row][col2 + 1];
@@ -1286,7 +1327,12 @@ hopper_mxfp4_humming_v4_w2_kernel(
         for (int w = 1; w < WARPS_K; ++w) { v0 += smem[w][row][col2]; v1 += smem[w][row][col2 + 1]; }
         int rte = rec->tile_route[tile_idx * 8 + row];
         float sc = sc_e * inter_inv[rte];
-        *reinterpret_cast<uint32_t*>(out_permuted + (int64_t)rte * K + nb * 64 + col2) = pack_bf16x2(v0 * sc, v1 * sc);
+        float sc0 = sc, sc1 = sc;
+        if (s2_2_row != nullptr) {
+            float2 s2v = *reinterpret_cast<const float2*>(s2_2_row + col2);
+            sc0 *= s2v.x; sc1 *= s2v.y;
+        }
+        *reinterpret_cast<uint32_t*>(out_permuted + (int64_t)rte * K + nb * 64 + col2) = pack_bf16x2(v0 * sc0, v1 * sc1);
     }
     __syncthreads();
     if (tid == 0) pdl_launch_dependents();
@@ -1301,6 +1347,7 @@ hopper_mxfp4_humming_v4_w2_32r_wk1_kernel(
     const int32_t* __restrict__ w2,
     const uint8_t* __restrict__ s2,
     const float* __restrict__ s2_2,
+    int s2_2_stride,
     const RouteRecord* __restrict__ rec,
     uint16_t* __restrict__ out_permuted
 ) {
@@ -1350,19 +1397,27 @@ hopper_mxfp4_humming_v4_w2_32r_wk1_kernel(
         deq_e4m3_ptx(c_ws1.z, c_ws1.w, bfe_u8(c_sv1, 16), c_sv1 >> 24,  x1.x, x1.y, x1.z, x1.w, a10, a11, a12, a13);
     }
 
-    const float sc_e = s2_2[expert] * 64.0f;
+    const float sc_e = (s2_2_stride == 0) ? (s2_2[expert] * 64.0f) : 64.0f;
     const bool is_even_r = (r & 1) == 0;
     const int col_base = nb32 * 32 + r;
+    float2 c0 = make_float2(1.0f, 1.0f), c1 = c0, c2 = c0, c3 = c0;
+    if (s2_2_stride > 0 && is_even_r) {
+        const float* s2_2_p = s2_2 + (int64_t)expert * s2_2_stride + col_base;
+        c0 = *reinterpret_cast<const float2*>(s2_2_p);
+        c1 = *reinterpret_cast<const float2*>(s2_2_p + 8);
+        c2 = *reinterpret_cast<const float2*>(s2_2_p + 16);
+        c3 = *reinterpret_cast<const float2*>(s2_2_p + 24);
+    }
     float p00 = __shfl_down_sync(0xffffffffu, a00, 4), p02 = __shfl_down_sync(0xffffffffu, a02, 4);
     float p10 = __shfl_down_sync(0xffffffffu, a10, 4), p12 = __shfl_down_sync(0xffffffffu, a12, 4);
     if (is_even_r && 2 * q < cnt) {
         int rte = rec->tile_route[tile_idx * 8 + 2 * q];
         float sc = sc_e * inter_inv[rte];
         uint16_t* dst = out_permuted + (int64_t)rte * K + col_base;
-        *reinterpret_cast<uint32_t*>(dst)      = pack_bf16x2(a00 * sc, p00 * sc);
-        *reinterpret_cast<uint32_t*>(dst + 8)  = pack_bf16x2(a02 * sc, p02 * sc);
-        *reinterpret_cast<uint32_t*>(dst + 16) = pack_bf16x2(a10 * sc, p10 * sc);
-        *reinterpret_cast<uint32_t*>(dst + 24) = pack_bf16x2(a12 * sc, p12 * sc);
+        *reinterpret_cast<uint32_t*>(dst)      = pack_bf16x2(a00 * (sc * c0.x), p00 * (sc * c0.y));
+        *reinterpret_cast<uint32_t*>(dst + 8)  = pack_bf16x2(a02 * (sc * c1.x), p02 * (sc * c1.y));
+        *reinterpret_cast<uint32_t*>(dst + 16) = pack_bf16x2(a10 * (sc * c2.x), p10 * (sc * c2.y));
+        *reinterpret_cast<uint32_t*>(dst + 24) = pack_bf16x2(a12 * (sc * c3.x), p12 * (sc * c3.y));
     }
     float p01 = __shfl_down_sync(0xffffffffu, a01, 4), p03 = __shfl_down_sync(0xffffffffu, a03, 4);
     float p11 = __shfl_down_sync(0xffffffffu, a11, 4), p13 = __shfl_down_sync(0xffffffffu, a13, 4);
@@ -1370,10 +1425,10 @@ hopper_mxfp4_humming_v4_w2_32r_wk1_kernel(
         int rte = rec->tile_route[tile_idx * 8 + 2 * q + 1];
         float sc = sc_e * inter_inv[rte];
         uint16_t* dst = out_permuted + (int64_t)rte * K + col_base;
-        *reinterpret_cast<uint32_t*>(dst)      = pack_bf16x2(a01 * sc, p01 * sc);
-        *reinterpret_cast<uint32_t*>(dst + 8)  = pack_bf16x2(a03 * sc, p03 * sc);
-        *reinterpret_cast<uint32_t*>(dst + 16) = pack_bf16x2(a11 * sc, p11 * sc);
-        *reinterpret_cast<uint32_t*>(dst + 24) = pack_bf16x2(a13 * sc, p13 * sc);
+        *reinterpret_cast<uint32_t*>(dst)      = pack_bf16x2(a01 * (sc * c0.x), p01 * (sc * c0.y));
+        *reinterpret_cast<uint32_t*>(dst + 8)  = pack_bf16x2(a03 * (sc * c1.x), p03 * (sc * c1.y));
+        *reinterpret_cast<uint32_t*>(dst + 16) = pack_bf16x2(a11 * (sc * c2.x), p11 * (sc * c2.y));
+        *reinterpret_cast<uint32_t*>(dst + 24) = pack_bf16x2(a13 * (sc * c3.x), p13 * (sc * c3.y));
     }
     __syncwarp();
     if (lane == 0) pdl_launch_dependents();
@@ -1388,6 +1443,7 @@ hopper_mxfp4_humming_v4_w2_32r_kernel(
     const int32_t* __restrict__ w2,
     const uint8_t* __restrict__ s2,
     const float* __restrict__ s2_2,
+    int s2_2_stride,
     const RouteRecord* __restrict__ rec,
     uint16_t* __restrict__ out_permuted
 ) {
@@ -1434,7 +1490,8 @@ hopper_mxfp4_humming_v4_w2_32r_kernel(
         smem[wk][2 * q + 1][16 + r] = a11; smem[wk][2 * q + 1][24 + r] = a13;
     }
     __syncthreads();
-    const float sc_e = s2_2[expert] * 64.0f;
+    const float sc_e = (s2_2_stride == 0) ? (s2_2[expert] * 64.0f) : 64.0f;
+    const float* s2_2_row = (s2_2_stride > 0) ? (s2_2 + (int64_t)expert * s2_2_stride + nb32 * 32) : nullptr;
     for (int idx = tid; idx < cnt * 16; idx += 32 * WARPS_K) {
         int row = idx >> 4, col2 = (idx & 15) << 1;
         float v0 = smem[0][row][col2], v1 = smem[0][row][col2 + 1];
@@ -1442,7 +1499,12 @@ hopper_mxfp4_humming_v4_w2_32r_kernel(
         for (int w = 1; w < WARPS_K; ++w) { v0 += smem[w][row][col2]; v1 += smem[w][row][col2 + 1]; }
         int rte = rec->tile_route[tile_idx * 8 + row];
         float sc = sc_e * inter_inv[rte];
-        *reinterpret_cast<uint32_t*>(out_permuted + (int64_t)rte * K + nb32 * 32 + col2) = pack_bf16x2(v0 * sc, v1 * sc);
+        float sc0 = sc, sc1 = sc;
+        if (s2_2_row != nullptr) {
+            float2 s2v = *reinterpret_cast<const float2*>(s2_2_row + col2);
+            sc0 *= s2v.x; sc1 *= s2v.y;
+        }
+        *reinterpret_cast<uint32_t*>(out_permuted + (int64_t)rte * K + nb32 * 32 + col2) = pack_bf16x2(v0 * sc0, v1 * sc1);
     }
     __syncthreads();
     if (tid == 0) pdl_launch_dependents();
@@ -1451,6 +1513,80 @@ hopper_mxfp4_humming_v4_w2_32r_kernel(
 // ============================================================================
 // Finalize Kernels (exact drop-in compatibility with hopper_mxfp4_moe_prod.cu)
 // ============================================================================
+
+template <typename WeightT, int FIXED_TOPK = 0>
+__global__ void __launch_bounds__(128, 4)
+finalize_topk_add_quad_kernel(
+    const uint16_t* __restrict__ out_permuted,
+    const WeightT*  __restrict__ topk_weights,
+    const uint16_t* __restrict__ shared_out,
+    uint16_t*       __restrict__ out,
+    int M, int TOP_K, int K
+) {
+    const int m = blockIdx.y;
+    const int tid = threadIdx.x;
+    const int col = (blockIdx.x * 128 + tid) * 4;
+    if (m >= M || col >= K) return;
+
+    __shared__ float s_w[16];
+    if (tid < TOP_K) {
+        if constexpr (std::is_same_v<WeightT, float>) {
+            s_w[tid] = topk_weights[m * TOP_K + tid];
+        } else {
+            s_w[tid] = __bfloat162float(__ushort_as_bfloat16(topk_weights[m * TOP_K + tid]));
+        }
+    }
+    uint2 sh_raw = make_uint2(0u, 0u);
+    if (shared_out != nullptr) {
+        sh_raw = ld_act_v2(shared_out + (int64_t)m * K + col);
+    }
+
+    pdl_wait();
+    __syncthreads();
+
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    if constexpr (FIXED_TOPK > 0) {
+        uint2 raw[FIXED_TOPK];
+        #pragma unroll
+        for (int j = 0; j < FIXED_TOPK; ++j) {
+            raw[j] = (s_w[j] != 0.0f)
+                ? ld_act_v2(out_permuted + (int64_t)(m * FIXED_TOPK + j) * K + col)
+                : make_uint2(0u, 0u);
+        }
+        #pragma unroll
+        for (int j = 0; j < FIXED_TOPK; ++j) {
+            float w = s_w[j];
+            float2 f0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&raw[j].x));
+            float2 f1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&raw[j].y));
+            a0 = fmaf(w, f0.x, a0); a1 = fmaf(w, f0.y, a1);
+            a2 = fmaf(w, f1.x, a2); a3 = fmaf(w, f1.y, a3);
+        }
+    } else {
+        for (int j = 0; j < TOP_K; ++j) {
+            float w = s_w[j];
+            if (w != 0.0f) {
+                uint2 rv = ld_act_v2(out_permuted + (int64_t)(m * TOP_K + j) * K + col);
+                float2 f0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&rv.x));
+                float2 f1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&rv.y));
+                a0 = fmaf(w, f0.x, a0); a1 = fmaf(w, f0.y, a1);
+                a2 = fmaf(w, f1.x, a2); a3 = fmaf(w, f1.y, a3);
+            }
+        }
+    }
+    uint2 routed_bf16;
+    routed_bf16.x = pack_bf16x2(a0, a1);
+    routed_bf16.y = pack_bf16x2(a2, a3);
+    if (shared_out != nullptr) {
+        float2 rf0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&routed_bf16.x));
+        float2 rf1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&routed_bf16.y));
+        float2 sf0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&sh_raw.x));
+        float2 sf1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&sh_raw.y));
+        routed_bf16.x = pack_bf16x2(rf0.x + sf0.x, rf0.y + sf0.y);
+        routed_bf16.y = pack_bf16x2(rf1.x + sf1.x, rf1.y + sf1.y);
+    }
+    *reinterpret_cast<uint2*>(out + (int64_t)m * K + col) = routed_bf16;
+    if (tid == 0) pdl_launch_dependents();
+}
 
 template <typename WeightT>
 __global__ void __launch_bounds__(64, 4)
@@ -1510,9 +1646,9 @@ finalize_topk_add_kernel(
     if (threadIdx.x == 0) pdl_launch_dependents();
 }
 
-template <typename WeightT, bool USE_MULTICAST>
-__global__ void __launch_bounds__(64, 4)
-finalize_topk_publish_kernel(
+template <typename WeightT, bool USE_MULTICAST, int FIXED_TOPK>
+__global__ void __launch_bounds__(128, 4)
+finalize_topk_publish_quad_kernel(
     const uint16_t* __restrict__ out_permuted,
     const WeightT*  __restrict__ topk_weights,
     const uint16_t* __restrict__ shared_out,
@@ -1522,75 +1658,85 @@ finalize_topk_publish_kernel(
     int tp, int rank, int capacity_m
 ) {
     const int m = blockIdx.y;
-    const int col = (blockIdx.x * 64 + threadIdx.x) * 8;
+    const int tid = threadIdx.x;
+    const int col = (blockIdx.x * 128 + tid) * 4;
     if (m >= M || col >= K) return;
 
     __shared__ uint32_t s_stage;
-    if (threadIdx.x == 0) s_stage = ld_volatile_u32(stage_state + 0);
-    float sh[8];
+    __shared__ float s_w[16];
+    if (tid == 0) s_stage = ld_volatile_u32(stage_state + 0);
+    if (tid < TOP_K) {
+        if constexpr (std::is_same_v<WeightT, float>) {
+            s_w[tid] = topk_weights[m * TOP_K + tid];
+        } else {
+            s_w[tid] = __bfloat162float(__ushort_as_bfloat16(topk_weights[m * TOP_K + tid]));
+        }
+    }
+    uint2 sh_raw = make_uint2(0u, 0u);
     if (shared_out != nullptr) {
-        unpack_bf16x8_f32(ld_act_v4(shared_out + (int64_t)m * K + col), sh);
-    } else {
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) sh[i] = 0.0f;
+        sh_raw = ld_act_v2(shared_out + (int64_t)m * K + col);
     }
 
     pdl_wait();
     __syncthreads();
 
-    float acc[8];
-    #pragma unroll
-    for (int i = 0; i < 8; ++i) acc[i] = 0.0f;
-
-    for (int j = 0; j < TOP_K; ++j) {
-        float w;
-        if constexpr (std::is_same_v<WeightT, float>) {
-            w = topk_weights[m * TOP_K + j];
-        } else {
-            w = __bfloat162float(__ushort_as_bfloat16(topk_weights[m * TOP_K + j]));
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    if constexpr (FIXED_TOPK > 0) {
+        uint2 raw[FIXED_TOPK];
+        #pragma unroll
+        for (int j = 0; j < FIXED_TOPK; ++j) {
+            raw[j] = (s_w[j] != 0.0f)
+                ? ld_act_v2(out_permuted + (int64_t)(m * FIXED_TOPK + j) * K + col)
+                : make_uint2(0u, 0u);
         }
-        if (w != 0.0f) {
-            float v[8];
-            unpack_bf16x8_f32(ld_act_v4(out_permuted + (int64_t)(m * TOP_K + j) * K + col), v);
-            #pragma unroll
-            for (int i = 0; i < 8; ++i) acc[i] = fmaf(w, v[i], acc[i]);
+        #pragma unroll
+        for (int j = 0; j < FIXED_TOPK; ++j) {
+            float w = s_w[j];
+            float2 f0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&raw[j].x));
+            float2 f1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&raw[j].y));
+            a0 = fmaf(w, f0.x, a0);
+            a1 = fmaf(w, f0.y, a1);
+            a2 = fmaf(w, f1.x, a2);
+            a3 = fmaf(w, f1.y, a3);
+        }
+    } else {
+        for (int j = 0; j < TOP_K; ++j) {
+            float w = s_w[j];
+            if (w != 0.0f) {
+                uint2 rv = ld_act_v2(out_permuted + (int64_t)(m * TOP_K + j) * K + col);
+                float2 f0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&rv.x));
+                float2 f1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&rv.y));
+                a0 = fmaf(w, f0.x, a0);
+                a1 = fmaf(w, f0.y, a1);
+                a2 = fmaf(w, f1.x, a2);
+                a3 = fmaf(w, f1.y, a3);
+            }
         }
     }
-
-    uint4 out_bf16;
-    out_bf16.x = pack_bf16x2(acc[0], acc[1]);
-    out_bf16.y = pack_bf16x2(acc[2], acc[3]);
-    out_bf16.z = pack_bf16x2(acc[4], acc[5]);
-    out_bf16.w = pack_bf16x2(acc[6], acc[7]);
     if (shared_out != nullptr) {
-        float rf[8];
-        unpack_bf16x8_f32(out_bf16, rf);
-        out_bf16.x = pack_bf16x2(rf[0] + sh[0], rf[1] + sh[1]);
-        out_bf16.y = pack_bf16x2(rf[2] + sh[2], rf[3] + sh[3]);
-        out_bf16.z = pack_bf16x2(rf[4] + sh[4], rf[5] + sh[5]);
-        out_bf16.w = pack_bf16x2(rf[6] + sh[6], rf[7] + sh[7]);
+        float2 sf0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&sh_raw.x));
+        float2 sf1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&sh_raw.y));
+        a0 += sf0.x; a1 += sf0.y; a2 += sf1.x; a3 += sf1.y;
     }
-    uint32_t w0 = sanitize_neg_zero_bf16x2(out_bf16.x);
-    uint32_t w1 = sanitize_neg_zero_bf16x2(out_bf16.y);
-    uint32_t w2 = sanitize_neg_zero_bf16x2(out_bf16.z);
-    uint32_t w3 = sanitize_neg_zero_bf16x2(out_bf16.w);
+
+    uint32_t w0 = sanitize_neg_zero_bf16x2(pack_bf16x2(a0, a1));
+    uint32_t w1 = sanitize_neg_zero_bf16x2(pack_bf16x2(a2, a3));
 
     const uint32_t stage = s_stage;
     const int64_t stage_rank_base = ((int64_t)stage * tp + rank) * capacity_m;
     const int64_t elem = (stage_rank_base + m) * (int64_t)K + col;
     const uint64_t dst_addr = multicast_addr + (uint64_t)(elem * 2);
     if constexpr (USE_MULTICAST) {
-        stmc_bf16x8(dst_addr, w0, w1, w2, w3);
+        stmc_bf16x4(dst_addr, w0, w1);
     } else {
-        *reinterpret_cast<uint4*>(dst_addr) = make_uint4(w0, w1, w2, w3);
+        *reinterpret_cast<uint2*>(dst_addr) = make_uint2(w0, w1);
     }
 
-    __syncthreads();
-    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && tid == 0) {
         st_global_u32(stage_state + 1, stage);
     }
     __syncthreads();
-    pdl_launch_dependents();
+    if (tid == 0) pdl_launch_dependents();
 }
 
 // ============================================================================
@@ -1614,75 +1760,47 @@ static inline void launch_pdl(
     cudaLaunchKernelEx(&cfg, kernel, args...);
 }
 
-static inline void launch_humming_v4_pipeline(
+static inline void launch_humming_v4_w13(
     const uint16_t* x_p, int M_pre,
-    const int32_t* w13_p, const uint8_t* s13_p, const float* s13_2_p,
-    const int32_t* w2_p, const uint8_t* s2_p, const float* s2_2_p,
-    void* rb_raw, float* sp_p, uint16_t* io_p, uint16_t* out_p,
-    int n_inter, int max_routes, float swiglu_limit,
-    bool already_prescaled, cudaStream_t stream
+    const int32_t* w13_p, const uint8_t* s13_p, const float* s13_2_p, int s13_2_stride,
+    void* rb_raw, float* sp_p, uint16_t* out_p,
+    int n_inter, int max_routes, bool already_prescaled, cudaStream_t stream
 ) {
     const auto* rec_p = reinterpret_cast<const RouteRecord*>(rb_raw);
     float* x_inv = reinterpret_cast<float*>(reinterpret_cast<char*>(rb_raw) + 16384);
-    float* inter_inv = x_inv + 256;
     uint4* x_pk = reinterpret_cast<uint4*>(out_p);
-    uint4* inter_pk = reinterpret_cast<uint4*>(io_p);
 
     if (n_inter == 576) {
         if (max_routes <= 4) {
             if (already_prescaled) {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_32r_kernel<576, 1280, 2, 8, 4>,
                            dim3(max_routes * 36 * 2), dim3(256), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             } else {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_nopre_32r_kernel<576, 1280, 2, 8, 4>,
                            dim3(max_routes * 36 * 2), dim3(256), stream,
-                           x_p, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_p, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             }
-            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<576, 2>,
-                       dim3(max_routes), dim3(96), stream,
-                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
-            launch_pdl(hopper_mxfp4_humming_v4_w2_32r_kernel<576, 640, 9, 5>,
-                       dim3(max_routes * 160), dim3(288), stream,
-                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, rec_p, out_p);
         } else if (max_routes <= 12) {
             if (already_prescaled) {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_kernel<576, 1280, 2, 8, 3, false>,
                            dim3(max_routes * 18 * 2), dim3(256), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             } else {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_nopre_64r_kernel<576, 1280, 2, 8, 3>,
                            dim3(max_routes * 18 * 2), dim3(256), stream,
-                           x_p, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_p, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             }
-            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<576, 2>,
-                       dim3(max_routes), dim3(96), stream,
-                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
-            launch_pdl(hopper_mxfp4_humming_v4_w2_kernel<576, 640, 3, 8>,
-                       dim3(max_routes * 80), dim3(96), stream,
-                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, rec_p, out_p);
         } else {
             if (!already_prescaled) {
                 launch_pdl(prescale_x_pack_kernel, dim3(M_pre), dim3(640), stream, x_p, x_pk, x_inv);
                 launch_pdl(hopper_mxfp4_humming_v4_w13_kernel<576, 1280, 4, 4, 6, true>,
                            dim3(max_routes * 18 * 4), dim3(128), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             } else {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_kernel<576, 1280, 4, 4, 6, false>,
                            dim3(max_routes * 18 * 4), dim3(128), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
-            }
-            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_wide_kernel<576, 4>,
-                       dim3(max_routes), dim3(288), stream,
-                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
-            if (max_routes >= 72) {
-                launch_pdl(hopper_mxfp4_humming_v4_w2_32r_wk1_kernel<576, 640, 24>,
-                           dim3(max_routes * 160), dim3(32), stream,
-                           inter_pk, inter_inv, w2_p, s2_p, s2_2_p, rec_p, out_p);
-            } else {
-                launch_pdl(hopper_mxfp4_humming_v4_w2_kernel<576, 640, 3, 8>,
-                           dim3(max_routes * 80), dim3(96), stream,
-                           inter_pk, inter_inv, w2_p, s2_p, s2_2_p, rec_p, out_p);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             }
         }
     } else {
@@ -1691,53 +1809,117 @@ static inline void launch_humming_v4_pipeline(
             if (already_prescaled) {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_32r_kernel<320, 768, 2, 8, 4>,
                            dim3(max_routes * 20 * 2), dim3(256), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             } else {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_nopre_32r_kernel<320, 768, 2, 8, 4>,
                            dim3(max_routes * 20 * 2), dim3(256), stream,
-                           x_p, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_p, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             }
-            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<320, 2>,
-                       dim3(max_routes), dim3(64), stream,
-                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
-            launch_pdl(hopper_mxfp4_humming_v4_w2_32r_kernel<320, 384, 5, 6>,
-                       dim3(max_routes * 160), dim3(160), stream,
-                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, rec_p, out_p);
         } else if (max_routes <= 12) {
             if (already_prescaled) {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_kernel<320, 768, 2, 8, 3, false>,
                            dim3(max_routes * 10 * 2), dim3(256), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             } else {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_nopre_64r_kernel<320, 768, 2, 8, 3>,
                            dim3(max_routes * 10 * 2), dim3(256), stream,
-                           x_p, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_p, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             }
-            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<320, 2>,
-                       dim3(max_routes), dim3(64), stream,
-                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
-            launch_pdl(hopper_mxfp4_humming_v4_w2_kernel<320, 384, 5, 6>,
-                       dim3(max_routes * 80), dim3(160), stream,
-                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, rec_p, out_p);
         } else {
             if (!already_prescaled) {
                 launch_pdl(prescale_x_pack_kernel, dim3(M_pre), dim3(640), stream, x_p, x_pk, x_inv);
                 launch_pdl(hopper_mxfp4_humming_v4_w13_kernel<320, 768, 4, 4, 6, true>,
                            dim3(max_routes * 10 * 4), dim3(128), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             } else {
                 launch_pdl(hopper_mxfp4_humming_v4_w13_kernel<320, 768, 4, 4, 6, false>,
                            dim3(max_routes * 10 * 4), dim3(128), stream,
-                           x_pk, x_inv, w13_p, s13_p, s13_2_p, rec_p, sp_p, max_routes);
+                           x_pk, x_inv, w13_p, s13_p, s13_2_p, s13_2_stride, rec_p, sp_p, max_routes);
             }
+        }
+    }
+}
+
+static inline void launch_humming_v4_swiglu_w2(
+    const int32_t* w2_p, const uint8_t* s2_p, const float* s2_2_p, int s2_2_stride,
+    void* rb_raw, float* sp_p, uint16_t* io_p, uint16_t* out_p,
+    int n_inter, int max_routes, float swiglu_limit, cudaStream_t stream
+) {
+    const auto* rec_p = reinterpret_cast<const RouteRecord*>(rb_raw);
+    float* x_inv = reinterpret_cast<float*>(reinterpret_cast<char*>(rb_raw) + 16384);
+    float* inter_inv = x_inv + 256;
+    uint4* inter_pk = reinterpret_cast<uint4*>(io_p);
+
+    if (n_inter == 576) {
+        if (max_routes <= 4) {
+            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<576, 2>,
+                       dim3(max_routes), dim3(96), stream,
+                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
+            launch_pdl(hopper_mxfp4_humming_v4_w2_32r_kernel<576, 640, 9, 5>,
+                       dim3(max_routes * 160), dim3(288), stream,
+                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, s2_2_stride, rec_p, out_p);
+        } else if (max_routes <= 12) {
+            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<576, 2>,
+                       dim3(max_routes), dim3(96), stream,
+                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
+            launch_pdl(hopper_mxfp4_humming_v4_w2_kernel<576, 640, 3, 8>,
+                       dim3(max_routes * 80), dim3(96), stream,
+                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, s2_2_stride, rec_p, out_p);
+        } else {
+            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_wide_kernel<576, 4>,
+                       dim3(max_routes), dim3(288), stream,
+                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
+            if (max_routes >= 72) {
+                launch_pdl(hopper_mxfp4_humming_v4_w2_32r_wk1_kernel<576, 640, 24>,
+                           dim3(max_routes * 160), dim3(32), stream,
+                           inter_pk, inter_inv, w2_p, s2_p, s2_2_p, s2_2_stride, rec_p, out_p);
+            } else {
+                launch_pdl(hopper_mxfp4_humming_v4_w2_kernel<576, 640, 3, 8>,
+                           dim3(max_routes * 80), dim3(96), stream,
+                           inter_pk, inter_inv, w2_p, s2_p, s2_2_p, s2_2_stride, rec_p, out_p);
+            }
+        }
+    } else {
+        TORCH_CHECK(n_inter == 320, "HopperMxfp4HummingMoeV4 supports N_INTER in {576 (TP4), 320 (TP8)}");
+        if (max_routes <= 4) {
+            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<320, 2>,
+                       dim3(max_routes), dim3(64), stream,
+                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
+            launch_pdl(hopper_mxfp4_humming_v4_w2_32r_kernel<320, 384, 5, 6>,
+                       dim3(max_routes * 160), dim3(160), stream,
+                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, s2_2_stride, rec_p, out_p);
+        } else if (max_routes <= 12) {
+            launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_small_kernel<320, 2>,
+                       dim3(max_routes), dim3(64), stream,
+                       sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
+            launch_pdl(hopper_mxfp4_humming_v4_w2_kernel<320, 384, 5, 6>,
+                       dim3(max_routes * 80), dim3(160), stream,
+                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, s2_2_stride, rec_p, out_p);
+        } else {
             launch_pdl(hopper_mxfp4_humming_v4_swiglu_pack_wide_kernel<320, 4>,
                        dim3(max_routes), dim3(160), stream,
                        sp_p, inter_pk, inter_inv, max_routes, swiglu_limit);
             launch_pdl(hopper_mxfp4_humming_v4_w2_kernel<320, 384, 5, 6>,
                        dim3(max_routes * 80), dim3(160), stream,
-                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, rec_p, out_p);
+                       inter_pk, inter_inv, w2_p, s2_p, s2_2_p, s2_2_stride, rec_p, out_p);
         }
     }
+}
+
+static inline void launch_humming_v4_pipeline(
+    const uint16_t* x_p, int M_pre,
+    const int32_t* w13_p, const uint8_t* s13_p, const float* s13_2_p, int s13_2_stride,
+    const int32_t* w2_p, const uint8_t* s2_p, const float* s2_2_p, int s2_2_stride,
+    void* rb_raw, float* sp_p, uint16_t* io_p, uint16_t* out_p,
+    int n_inter, int max_routes, float swiglu_limit,
+    bool already_prescaled, cudaStream_t stream
+) {
+    launch_humming_v4_w13(
+        x_p, M_pre, w13_p, s13_p, s13_2_p, s13_2_stride,
+        rb_raw, sp_p, out_p, n_inter, max_routes, already_prescaled, stream);
+    launch_humming_v4_swiglu_w2(
+        w2_p, s2_p, s2_2_p, s2_2_stride,
+        rb_raw, sp_p, io_p, out_p, n_inter, max_routes, swiglu_limit, stream);
 }
 
 // ============================================================================
@@ -1774,10 +1956,12 @@ void hopper_mxfp4_moe_humming_deferred(
                    (const int64_t*)topk_ids.data_ptr(), rec_p,
                    (const uint16_t*)x.data_ptr(), x_pk, x_inv, M, TOP_K, num_experts);
     }
+    int s13_2_stride = (s13_2.dim() == 2) ? static_cast<int>(s13_2.stride(0)) : 0;
+    int s2_2_stride  = (s2_2.dim()  == 2) ? static_cast<int>(s2_2.stride(0))  : 0;
     launch_humming_v4_pipeline(
         (const uint16_t*)x.data_ptr(), M,
-        (const int32_t*)w13.data_ptr(), (const uint8_t*)s13.data_ptr(), (const float*)s13_2.data_ptr(),
-        (const int32_t*)w2.data_ptr(), (const uint8_t*)s2.data_ptr(), (const float*)s2_2.data_ptr(),
+        (const int32_t*)w13.data_ptr(), (const uint8_t*)s13.data_ptr(), (const float*)s13_2.data_ptr(), s13_2_stride,
+        (const int32_t*)w2.data_ptr(), (const uint8_t*)s2.data_ptr(), (const float*)s2_2.data_ptr(), s2_2_stride,
         rb_raw, (float*)inter13_splits.data_ptr(), (uint16_t*)inter_out.data_ptr(), (uint16_t*)out_permuted.data_ptr(),
         n_inter, max_routes, swiglu_limit, /*already_prescaled=*/true, stream);
 }
@@ -1815,19 +1999,58 @@ void hopper_mxfp4_moe_humming_deferred_prero(
     torch::Tensor s13_2, torch::Tensor s2_2,
     torch::Tensor route_buf, torch::Tensor inter13_splits,
     torch::Tensor inter_out, torch::Tensor out_permuted,
-    int max_routes, float swiglu_limit, int64_t stream_ptr
+    int max_routes, float swiglu_limit, int64_t stream_ptr,
+    bool already_prescaled = false
 ) {
     TORCH_CHECK(max_routes <= MAX_ROUTES, "max_routes exceeds MAX_ROUTES=192");
     TORCH_CHECK(route_buf.nbytes() >= 18432, "route_buf must be >= 18432 bytes (standard 32768 B)");
     int M_pre = std::min<int>((int)x.size(0), max_routes);
     int n_inter = (w13.size(2) == 10240) ? 576 : 320;
     cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    int s13_2_stride = (s13_2.dim() == 2) ? static_cast<int>(s13_2.stride(0)) : 0;
+    int s2_2_stride  = (s2_2.dim()  == 2) ? static_cast<int>(s2_2.stride(0))  : 0;
     launch_humming_v4_pipeline(
         (const uint16_t*)x.data_ptr(), M_pre,
-        (const int32_t*)w13.data_ptr(), (const uint8_t*)s13.data_ptr(), (const float*)s13_2.data_ptr(),
-        (const int32_t*)w2.data_ptr(), (const uint8_t*)s2.data_ptr(), (const float*)s2_2.data_ptr(),
+        (const int32_t*)w13.data_ptr(), (const uint8_t*)s13.data_ptr(), (const float*)s13_2.data_ptr(), s13_2_stride,
+        (const int32_t*)w2.data_ptr(), (const uint8_t*)s2.data_ptr(), (const float*)s2_2.data_ptr(), s2_2_stride,
         route_buf.data_ptr(), (float*)inter13_splits.data_ptr(), (uint16_t*)inter_out.data_ptr(), (uint16_t*)out_permuted.data_ptr(),
-        n_inter, max_routes, swiglu_limit, /*already_prescaled=*/false, stream);
+        n_inter, max_routes, swiglu_limit, already_prescaled, stream);
+}
+
+void hopper_mxfp4_moe_humming_w13_prero(
+    torch::Tensor x, torch::Tensor w13,
+    torch::Tensor s13, torch::Tensor s13_2,
+    torch::Tensor route_buf, torch::Tensor inter13_splits,
+    torch::Tensor out_permuted,
+    int max_routes, int64_t stream_ptr,
+    bool already_prescaled = false
+) {
+    TORCH_CHECK(max_routes <= MAX_ROUTES, "max_routes exceeds MAX_ROUTES=192");
+    TORCH_CHECK(route_buf.nbytes() >= 18432, "route_buf must be >= 18432 bytes (standard 32768 B)");
+    int M_pre = std::min<int>((int)x.size(0), max_routes);
+    int n_inter = (w13.size(2) == 10240) ? 576 : 320;
+    int s13_2_stride = (s13_2.dim() == 2) ? static_cast<int>(s13_2.stride(0)) : 0;
+    cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    launch_humming_v4_w13(
+        (const uint16_t*)x.data_ptr(), M_pre,
+        (const int32_t*)w13.data_ptr(), (const uint8_t*)s13.data_ptr(), (const float*)s13_2.data_ptr(), s13_2_stride,
+        route_buf.data_ptr(), (float*)inter13_splits.data_ptr(), (uint16_t*)out_permuted.data_ptr(),
+        n_inter, max_routes, already_prescaled, stream);
+}
+
+void hopper_mxfp4_moe_humming_swiglu_w2_prero(
+    torch::Tensor w2, torch::Tensor s2, torch::Tensor s2_2,
+    torch::Tensor route_buf, torch::Tensor inter13_splits,
+    torch::Tensor inter_out, torch::Tensor out_permuted,
+    int n_inter, int max_routes, float swiglu_limit, int64_t stream_ptr
+) {
+    TORCH_CHECK(max_routes <= MAX_ROUTES, "max_routes exceeds MAX_ROUTES=192");
+    int s2_2_stride = (s2_2.dim() == 2) ? static_cast<int>(s2_2.stride(0)) : 0;
+    cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    launch_humming_v4_swiglu_w2(
+        (const int32_t*)w2.data_ptr(), (const uint8_t*)s2.data_ptr(), (const float*)s2_2.data_ptr(), s2_2_stride,
+        route_buf.data_ptr(), (float*)inter13_splits.data_ptr(), (uint16_t*)inter_out.data_ptr(), (uint16_t*)out_permuted.data_ptr(),
+        n_inter, max_routes, swiglu_limit, stream);
 }
 
 void hopper_mxfp4_moe_humming_finalized_prero(
@@ -1868,15 +2091,20 @@ void hopper_mxfp4_moe_finalize_add(
     cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
     const uint16_t* sh_p = shared_out.has_value() ? (const uint16_t*)shared_out->data_ptr() : nullptr;
     dim3 g((K + 511) / 512, M);
+    #define LAUNCH_FIN_ADD(WT, FK) \
+        launch_pdl(finalize_topk_add_quad_kernel<WT, FK>, g, dim3(128), stream, \
+                   (const uint16_t*)out_permuted.data_ptr(), (const WT*)topk_weights.data_ptr(), \
+                   sh_p, (uint16_t*)out.data_ptr(), M, TOP_K, K)
     if (topk_weights.scalar_type() == torch::kFloat32) {
-        launch_pdl(finalize_topk_add_kernel<float>, g, dim3(64), stream,
-                   (const uint16_t*)out_permuted.data_ptr(), (const float*)topk_weights.data_ptr(),
-                   sh_p, (uint16_t*)out.data_ptr(), M, TOP_K, K);
+        if (TOP_K == 6)      { LAUNCH_FIN_ADD(float, 6); }
+        else if (TOP_K == 3) { LAUNCH_FIN_ADD(float, 3); }
+        else                 { LAUNCH_FIN_ADD(float, 0); }
     } else {
-        launch_pdl(finalize_topk_add_kernel<uint16_t>, g, dim3(64), stream,
-                   (const uint16_t*)out_permuted.data_ptr(), (const uint16_t*)topk_weights.data_ptr(),
-                   sh_p, (uint16_t*)out.data_ptr(), M, TOP_K, K);
+        if (TOP_K == 6)      { LAUNCH_FIN_ADD(uint16_t, 6); }
+        else if (TOP_K == 3) { LAUNCH_FIN_ADD(uint16_t, 3); }
+        else                 { LAUNCH_FIN_ADD(uint16_t, 0); }
     }
+    #undef LAUNCH_FIN_ADD
 }
 
 void hopper_mxfp4_moe_finalize_publish(
@@ -1894,27 +2122,32 @@ void hopper_mxfp4_moe_finalize_publish(
     auto* stp = (uint32_t*)stage_state.data_ptr();
     uint64_t mc = static_cast<uint64_t>(multicast_addr);
     dim3 g((K + 511) / 512, M);
+    #define LAUNCH_FIN_PUB(WT, MC, FK) \
+        launch_pdl(finalize_topk_publish_quad_kernel<WT, MC, FK>, g, dim3(128), stream, \
+                   (const uint16_t*)out_permuted.data_ptr(), (const WT*)topk_weights.data_ptr(), \
+                   sh_p, stp, mc, M, TOP_K, K, tp, rank, capacity_m)
     if (topk_weights.scalar_type() == torch::kFloat32) {
         if (use_multicast) {
-            launch_pdl(finalize_topk_publish_kernel<float, true>, g, dim3(64), stream,
-                       (const uint16_t*)out_permuted.data_ptr(), (const float*)topk_weights.data_ptr(),
-                       sh_p, stp, mc, M, TOP_K, K, tp, rank, capacity_m);
+            if (TOP_K == 6)      { LAUNCH_FIN_PUB(float, true, 6); }
+            else if (TOP_K == 3) { LAUNCH_FIN_PUB(float, true, 3); }
+            else                 { LAUNCH_FIN_PUB(float, true, 0); }
         } else {
-            launch_pdl(finalize_topk_publish_kernel<float, false>, g, dim3(64), stream,
-                       (const uint16_t*)out_permuted.data_ptr(), (const float*)topk_weights.data_ptr(),
-                       sh_p, stp, mc, M, TOP_K, K, tp, rank, capacity_m);
+            if (TOP_K == 6)      { LAUNCH_FIN_PUB(float, false, 6); }
+            else if (TOP_K == 3) { LAUNCH_FIN_PUB(float, false, 3); }
+            else                 { LAUNCH_FIN_PUB(float, false, 0); }
         }
     } else {
         if (use_multicast) {
-            launch_pdl(finalize_topk_publish_kernel<uint16_t, true>, g, dim3(64), stream,
-                       (const uint16_t*)out_permuted.data_ptr(), (const uint16_t*)topk_weights.data_ptr(),
-                       sh_p, stp, mc, M, TOP_K, K, tp, rank, capacity_m);
+            if (TOP_K == 6)      { LAUNCH_FIN_PUB(uint16_t, true, 6); }
+            else if (TOP_K == 3) { LAUNCH_FIN_PUB(uint16_t, true, 3); }
+            else                 { LAUNCH_FIN_PUB(uint16_t, true, 0); }
         } else {
-            launch_pdl(finalize_topk_publish_kernel<uint16_t, false>, g, dim3(64), stream,
-                       (const uint16_t*)out_permuted.data_ptr(), (const uint16_t*)topk_weights.data_ptr(),
-                       sh_p, stp, mc, M, TOP_K, K, tp, rank, capacity_m);
+            if (TOP_K == 6)      { LAUNCH_FIN_PUB(uint16_t, false, 6); }
+            else if (TOP_K == 3) { LAUNCH_FIN_PUB(uint16_t, false, 3); }
+            else                 { LAUNCH_FIN_PUB(uint16_t, false, 0); }
         }
     }
+    #undef LAUNCH_FIN_PUB
 }
 
 void hopper_mxfp4_moe_build_route(
@@ -1937,7 +2170,16 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("mxfp4_moe_finalize_publish", &hopper_mxfp4_moe_finalize_publish);
     m.def("mxfp4_moe_humming_deferred", &hopper_mxfp4_moe_humming_deferred);
     m.def("mxfp4_moe_humming_finalized", &hopper_mxfp4_moe_humming_finalized);
-    m.def("mxfp4_moe_humming_deferred_prero", &hopper_mxfp4_moe_humming_deferred_prero);
+    m.def("mxfp4_moe_humming_deferred_prero", &hopper_mxfp4_moe_humming_deferred_prero,
+          py::arg("x"), py::arg("w13"), py::arg("w2"), py::arg("s13"), py::arg("s2"),
+          py::arg("s13_2"), py::arg("s2_2"), py::arg("route_buf"), py::arg("inter13_splits"),
+          py::arg("inter_out"), py::arg("out_permuted"), py::arg("max_routes"),
+          py::arg("swiglu_limit"), py::arg("stream_ptr"), py::arg("already_prescaled") = false);
     m.def("mxfp4_moe_humming_finalized_prero", &hopper_mxfp4_moe_humming_finalized_prero);
+    m.def("mxfp4_moe_humming_w13_prero", &hopper_mxfp4_moe_humming_w13_prero,
+          py::arg("x"), py::arg("w13"), py::arg("s13"), py::arg("s13_2"),
+          py::arg("route_buf"), py::arg("inter13_splits"), py::arg("out_permuted"),
+          py::arg("max_routes"), py::arg("stream_ptr"), py::arg("already_prescaled") = false);
+    m.def("mxfp4_moe_humming_swiglu_w2_prero", &hopper_mxfp4_moe_humming_swiglu_w2_prero);
     m.def("mxfp4_moe_build_route", &hopper_mxfp4_moe_build_route);
 }

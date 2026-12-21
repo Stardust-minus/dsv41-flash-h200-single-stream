@@ -43,7 +43,11 @@ from vllm.models.deepseek_v41.nvidia.flashmla import (
 from vllm.models.deepseek_v41.sparse_mla import DeepseekV4FlashMLAMetadata
 from vllm.utils.multi_stream_utils import execute_in_parallel
 
-from ...quantization import _hopper_aux_mma_scratch, _load_hopper_ext
+from ...quantization import (
+    _hopper_aux_mma_scratch,
+    _hopper_wqa_sk_scratch,
+    _load_hopper_ext,
+)
 from ..ampere import rope_table_f32
 from ..ampere.sparse_mla import sparse_mla
 from ..attention.aux_projections import (
@@ -168,7 +172,7 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
         hidden_states: torch.Tensor,
         positions: torch.Tensor,
         attn_metadata: Any,
-    ) -> tuple[Any, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int] | None:
+    ) -> tuple[Any, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int, tuple[torch.Tensor, torch.Tensor] | None] | None:
         m = hidden_states.shape[0]
         if (
             os.environ.get("HOPPER_NO_ATTN")
@@ -226,6 +230,22 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
         ):
             return None
         swa_kv_cache_2d = swa_kv_cache.view(swa_kv_cache.shape[0], -1)
+        wqa_sk: tuple[torch.Tensor, torch.Tensor] | None = None
+        if (
+            m <= 8
+            and not os.environ.get("HOPPER_NO_WQA_SK")
+            and not os.environ.get("HOPPER_NO_GEMV_V7")
+            and not os.environ.get("HOPPER_NO_WOB")
+            and getattr(self.fused_wqa_wkv, "bias", None) is None
+            and hasattr(ext, "mxfp8_gemv_n32_splitk4")
+            and hasattr(ext, "q_kv_rmsnorm_v4_insert_splitk4_pdl")
+        ):
+            wqa_kern = getattr(
+                getattr(self.fused_wqa_wkv, "quant_method", None), "kernel", None
+            )
+            wqa_g = getattr(wqa_kern, "gemv", None)
+            if wqa_g is not None and wqa_g[0].shape == (112, 160, 512):
+                wqa_sk = (wqa_g[0], wqa_g[1])
         return (
             ext,
             wqb_gemv[0],
@@ -234,6 +254,7 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
             cos_sin_f32,
             swa_kv_cache_2d,
             int(swa_metadata.block_size),
+            wqa_sk,
         )
 
     def forward(
@@ -263,26 +284,56 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
                     cos_sin_f32,
                     swa_kv_cache_2d,
                     block_size,
+                    wqa_sk,
                 ) = w1
                 logger.info_once(
-                    "DeepSeek-V4.1 Hopper Attention: Weapon 1 fused Q/KV RMSNorm+V4Insert + wq_b+QRoPE active"
+                    "DeepSeek-V4.1 Hopper Attention: Weapon 1 fused Q/KV RMSNorm+V4Insert + wq_b+QRoPE active (wqa_sk4=%s)",
+                    wqa_sk is not None,
                 )
                 attn_out = self._alloc_attn_out(m, hidden_states)
                 stream_ptr = torch.cuda.current_stream(hidden_states.device).cuda_stream
-                qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
-                qr, kv = ext.q_kv_rmsnorm_v4_insert_pdl(
-                    qr_kv,
-                    self.q_norm.weight.data,
-                    self.kv_norm.weight.data,
-                    slot_mapping,
-                    positions,
-                    cos_sin_f32,
-                    swa_kv_cache_2d,
-                    block_size,
-                    self.eps,
-                    1,
-                    stream_ptr,
-                )
+                if wqa_sk is not None:
+                    logger.info_once(
+                        "DeepSeek-V4.1 Hopper Attention: V7 wqa_wkv N32 Split-K=4 + fused Q/KV RMSNorm+V4Insert active"
+                    )
+                    wqa_part = _hopper_wqa_sk_scratch(hidden_states.device.index)
+                    ext.mxfp8_gemv_n32_splitk4(
+                        hidden_states,
+                        wqa_sk[0],
+                        wqa_sk[1],
+                        wqa_part,
+                        1,
+                        stream_ptr,
+                    )
+                    qr, kv = ext.q_kv_rmsnorm_v4_insert_splitk4_pdl(
+                        wqa_part,
+                        self.q_norm.weight.data,
+                        self.kv_norm.weight.data,
+                        slot_mapping,
+                        positions,
+                        cos_sin_f32,
+                        swa_kv_cache_2d,
+                        m,
+                        block_size,
+                        self.eps,
+                        1,
+                        stream_ptr,
+                    )
+                else:
+                    qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
+                    qr, kv = ext.q_kv_rmsnorm_v4_insert_pdl(
+                        qr_kv,
+                        self.q_norm.weight.data,
+                        self.kv_norm.weight.data,
+                        slot_mapping,
+                        positions,
+                        cos_sin_f32,
+                        swa_kv_cache_2d,
+                        block_size,
+                        self.eps,
+                        1,
+                        stream_ptr,
+                    )
                 q = ext.mxfp8_gemv_rope(
                     qr, wqb_w, wqb_s, positions, cos_sin_f32, 8, 1, stream_ptr
                 ).view(m, self.n_local_heads, 512)
@@ -335,7 +386,6 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
         # Fork point BEFORE wqa_wkv so aux streams can start alongside wqa_wkv
         # while wqa_wkv is submitted first on main_stream for immediate PDL overlap.
         ev_start.record(main_stream)
-        qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
         if w1 is not None:
             (
                 w1_ext,
@@ -345,22 +395,50 @@ class DeepseekV41HopperAttention(DeepseekV4FlashMLAAttention):
                 w1_cos_sin,
                 w1_kv_cache_2d,
                 w1_block_size,
+                w1_wqa_sk,
             ) = w1
-            qr, kv = w1_ext.q_kv_rmsnorm_v4_insert_pdl(
-                qr_kv,
-                self.q_norm.weight.data,
-                self.kv_norm.weight.data,
-                w1_slot_mapping,
-                positions,
-                w1_cos_sin,
-                w1_kv_cache_2d,
-                w1_block_size,
-                self.eps,
-                1,
-                main_stream.cuda_stream,
-            )
+            if w1_wqa_sk is not None:
+                wqa_part = _hopper_wqa_sk_scratch(hidden_states.device.index)
+                w1_ext.mxfp8_gemv_n32_splitk4(
+                    hidden_states,
+                    w1_wqa_sk[0],
+                    w1_wqa_sk[1],
+                    wqa_part,
+                    1,
+                    main_stream.cuda_stream,
+                )
+                qr, kv = w1_ext.q_kv_rmsnorm_v4_insert_splitk4_pdl(
+                    wqa_part,
+                    self.q_norm.weight.data,
+                    self.kv_norm.weight.data,
+                    w1_slot_mapping,
+                    positions,
+                    w1_cos_sin,
+                    w1_kv_cache_2d,
+                    m,
+                    w1_block_size,
+                    self.eps,
+                    1,
+                    main_stream.cuda_stream,
+                )
+            else:
+                qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
+                qr, kv = w1_ext.q_kv_rmsnorm_v4_insert_pdl(
+                    qr_kv,
+                    self.q_norm.weight.data,
+                    self.kv_norm.weight.data,
+                    w1_slot_mapping,
+                    positions,
+                    w1_cos_sin,
+                    w1_kv_cache_2d,
+                    w1_block_size,
+                    self.eps,
+                    1,
+                    main_stream.cuda_stream,
+                )
             qr_scale = None
         else:
+            qr_kv = self._fused_wqa_wkv_gemm(hidden_states)
             qr, qr_scale, kv = self._split_qkv_and_norm(qr_kv)
         ev_qr.record(main_stream)
 

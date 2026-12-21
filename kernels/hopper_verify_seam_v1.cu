@@ -422,6 +422,7 @@ prepare_target_step_fused_kernel(
     // Shared inputs
     const void*    __restrict__ idx_mapping,
     const int32_t* __restrict__ query_start_loc,
+    int32_t*       __restrict__ qsl_dst, int qsl_dst_len,
     const int32_t* __restrict__ cu_num_logits,
     const int32_t* __restrict__ num_computed_tokens,
     const int32_t* __restrict__ prefill_len_ptr,
@@ -447,6 +448,11 @@ prepare_target_step_fused_kernel(
     if (gx == num_groups) {
         if (by == num_reqs) {
             for (int i = num_reqs + tid; i < max_num_reqs; i += 256) seq_lens[i] = 0;
+            if (qsl_dst != nullptr) {
+                for (int i = tid; i < qsl_dst_len; i += 256) {
+                    qsl_dst[i] = (i <= num_reqs) ? query_start_loc[i] : num_tokens;
+                }
+            }
             if (is_padding != nullptr) {
                 for (int i = tid; i < num_tokens_after_padding; i += 256) {
                     is_padding[i] = (i >= num_tokens);
@@ -632,6 +638,8 @@ struct MultiGroupMetaArgs {
     int32_t*       comp_out_t2r[MAX_META_COMP];     // optional
     int64_t*       comp_out_slot[MAX_META_COMP];    // optional (ratio > 1)
     int32_t*       comp_out_idx_seql[MAX_META_COMP];// optional: [num_reqs * max_decode_len]
+    int32_t*       comp_out_cand_rl[MAX_META_COMP]; // optional: CandidateIndexer row_lens
+    int32_t*       comp_out_cand_ri[MAX_META_COMP]; // optional: CandidateIndexer row_indices
     int32_t        comp_ratio[MAX_META_COMP];
     int32_t        comp_block_size[MAX_META_COMP];
     int32_t        comp_clamp_bt[MAX_META_COMP];
@@ -780,8 +788,9 @@ fused_multi_group_decode_meta_kernel(const __grid_constant__ MultiGroupMetaArgs 
             }
         }
 
-        // Native 2D indexer seq_lens: ((seq_lens[r] - max_decode_len + 1 + j).clamp_(min=0)) // ratio
-        if (A.comp_out_idx_seql[c] != nullptr) {
+        // Native 2D indexer seq_lens + optional CandidateIndexer row_lens/row_indices:
+        // ((seq_lens[r] - max_decode_len + 1 + j).clamp_(min=0)) // ratio
+        if (A.comp_out_idx_seql[c] != nullptr || A.comp_out_cand_rl[c] != nullptr) {
             const int total_sl = A.num_reqs * A.max_decode_len;
             for (int i = tid; i < total_sl; i += 256) {
                 int r = i / A.max_decode_len;
@@ -789,7 +798,9 @@ fused_multi_group_decode_meta_kernel(const __grid_constant__ MultiGroupMetaArgs 
                 int v = A.seq_lens[r] - A.max_decode_len + 1 + j;
                 if (v < 0) v = 0;
                 if (ratio > 1) v /= ratio;
-                A.comp_out_idx_seql[c][i] = v;
+                if (A.comp_out_idx_seql[c] != nullptr) A.comp_out_idx_seql[c][i] = v;
+                if (A.comp_out_cand_rl[c]  != nullptr) A.comp_out_cand_rl[c][i]  = v;
+                if (A.comp_out_cand_ri[c]  != nullptr) A.comp_out_cand_ri[c][i]  = r;
             }
         }
     }
@@ -1067,7 +1078,8 @@ torch::Tensor prepare_target_step_fused(
     torch::Tensor slot_mapping_enabled,
     torch::Tensor slot_mappings,
     int num_groups, int num_rows, int64_t pad_id, bool mask_sliding_window,
-    int64_t stream_ptr
+    int64_t stream_ptr,
+    c10::optional<torch::Tensor> qsl_dst_opt
 ) {
     const c10::cuda::CUDAGuard dg(input_ids.device());
     const int num_reqs = static_cast<int>(idx_mapping.size(0));
@@ -1080,6 +1092,8 @@ torch::Tensor prepare_target_step_fused(
     const int grid_y = (num_rows > num_reqs + 1) ? num_rows : (num_reqs + 1);
     const bool idx_i64 = (idx_mapping.scalar_type() == torch::kInt64);
     const bool ls_i64  = (last_sampled_tokens.scalar_type() == torch::kInt64);
+    int32_t* qsl_dst_p = qsl_dst_opt.has_value() ? reinterpret_cast<int32_t*>(qsl_dst_opt->data_ptr()) : nullptr;
+    const int qsl_dst_len = qsl_dst_opt.has_value() ? static_cast<int>(qsl_dst_opt->numel()) : 0;
 
     verify_seam::prepare_target_step_fused_kernel<<<dim3(num_groups + 1, grid_y), 256, 0, st>>>(
         draft_tokens_in.has_value() ? reinterpret_cast<const int64_t*>(draft_tokens_in->data_ptr()) : nullptr,
@@ -1096,6 +1110,7 @@ torch::Tensor prepare_target_step_fused(
         reinterpret_cast<int64_t*>(logits_indices.data_ptr()),
         idx_mapping.data_ptr(),
         reinterpret_cast<const int32_t*>(query_start_loc.data_ptr()),
+        qsl_dst_p, qsl_dst_len,
         reinterpret_cast<const int32_t*>(cu_num_logits.data_ptr()),
         reinterpret_cast<const int32_t*>(num_computed_tokens.data_ptr()),
         reinterpret_cast<const int32_t*>(prefill_len.data_ptr()),
@@ -1146,7 +1161,9 @@ void fused_multi_group_decode_meta(
     std::vector<int64_t> comp_ratios,
     std::vector<int64_t> comp_block_sizes,
     std::vector<int64_t> comp_clamp_bts,
-    int64_t stream_ptr
+    int64_t stream_ptr,
+    std::vector<c10::optional<torch::Tensor>> comp_out_cand_rls,
+    std::vector<c10::optional<torch::Tensor>> comp_out_cand_ris
 ) {
     const c10::cuda::CUDAGuard dg(query_start_loc.device());
     const int n_swa  = static_cast<int>(swa_slot_mappings.size());
@@ -1196,6 +1213,10 @@ void fused_multi_group_decode_meta(
         A.comp_out_t2r[c]      = comp_out_t2rs[c].has_value() ? reinterpret_cast<int32_t*>(comp_out_t2rs[c]->data_ptr()) : nullptr;
         A.comp_out_slot[c]     = comp_out_slots[c].has_value() ? reinterpret_cast<int64_t*>(comp_out_slots[c]->data_ptr()) : nullptr;
         A.comp_out_idx_seql[c] = comp_out_idx_seqls[c].has_value() ? reinterpret_cast<int32_t*>(comp_out_idx_seqls[c]->data_ptr()) : nullptr;
+        A.comp_out_cand_rl[c]  = (c < static_cast<int>(comp_out_cand_rls.size()) && comp_out_cand_rls[c].has_value())
+                               ? reinterpret_cast<int32_t*>(comp_out_cand_rls[c]->data_ptr()) : nullptr;
+        A.comp_out_cand_ri[c]  = (c < static_cast<int>(comp_out_cand_ris.size()) && comp_out_cand_ris[c].has_value())
+                               ? reinterpret_cast<int32_t*>(comp_out_cand_ris[c]->data_ptr()) : nullptr;
         A.comp_ratio[c]        = static_cast<int32_t>(comp_ratios[c]);
         A.comp_block_size[c]   = static_cast<int32_t>(comp_block_sizes[c]);
         A.comp_clamp_bt[c]     = static_cast<int32_t>(comp_clamp_bts[c]);
@@ -1260,9 +1281,34 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("post_update_and_dflash_prep_3grp", &post_update_and_dflash_prep_3grp,
           "1-kernel Verify->Draft seam: _post_update + prepare_dflash_inputs_3grp + 3x5120 aux cat");
     m.def("prepare_target_step_fused", &prepare_target_step_fused,
-          "1-kernel Draft->Target seam: draft_tokens write + is_padding + prepare_decode_batch_meta + gather_bt_and_slots");
+          "1-kernel Draft->Target seam: draft_tokens write + is_padding + prepare_decode_batch_meta + gather_bt_and_slots",
+          py::arg("draft_tokens_in"), py::arg("req_draft_tokens"),
+          py::arg("is_padding"), py::arg("num_tokens"), py::arg("num_tokens_after_padding"),
+          py::arg("input_ids"), py::arg("pos"), py::arg("seq_lens"),
+          py::arg("idx_mapping"), py::arg("query_start_loc"), py::arg("cu_num_logits"),
+          py::arg("num_computed_tokens"), py::arg("prefill_len"), py::arg("last_sampled_tokens"),
+          py::arg("expanded_idx_mapping_out"), py::arg("expanded_local_pos_out"),
+          py::arg("total_num_logits"), py::arg("num_new_sampled"),
+          py::arg("src_bt_ptrs"), py::arg("dst_bt_ptrs"), py::arg("bt_strides"),
+          py::arg("num_blocks"), py::arg("sliding_window_reach"), py::arg("block_sizes"),
+          py::arg("slot_mapping_enabled"), py::arg("slot_mappings"),
+          py::arg("num_groups"), py::arg("num_rows"), py::arg("pad_id"),
+          py::arg("mask_sliding_window"), py::arg("stream_ptr"),
+          py::arg("qsl_dst_opt") = c10::nullopt);
     m.def("fused_multi_group_decode_meta", &fused_multi_group_decode_meta,
-          "1-kernel multi-group decode metadata builder (SWA causal/non-causal + Ring + Compressed/Indexer)");
+          "1-kernel multi-group decode metadata builder (SWA causal/non-causal + Ring + Compressed/Indexer)",
+          py::arg("query_start_loc"), py::arg("seq_lens"), py::arg("positions"),
+          py::arg("num_reqs"), py::arg("num_tokens"), py::arg("num_actual_tokens"), py::arg("max_decode_len"),
+          py::arg("swa_slot_mappings"), py::arg("swa_block_tables"), py::arg("swa_replay_starts"),
+          py::arg("swa_out_t2rs"), py::arg("swa_out_valids"), py::arg("swa_out_indices"), py::arg("swa_out_lens"),
+          py::arg("swa_windows"), py::arg("swa_index_widths"), py::arg("swa_block_sizes"), py::arg("swa_noncausals"),
+          py::arg("ring_block_tables"), py::arg("ring_out_t2rs"), py::arg("ring_out_slots"), py::arg("ring_capacities"),
+          py::arg("comp_slot_ins"), py::arg("comp_block_tables"), py::arg("comp_out_t2rs"),
+          py::arg("comp_out_slots"), py::arg("comp_out_idx_seqls"),
+          py::arg("comp_ratios"), py::arg("comp_block_sizes"), py::arg("comp_clamp_bts"),
+          py::arg("stream_ptr"),
+          py::arg("comp_out_cand_rls") = std::vector<c10::optional<torch::Tensor>>{},
+          py::arg("comp_out_cand_ris") = std::vector<c10::optional<torch::Tensor>>{});
     m.def("fused_engram_hash_with_mask", &fused_engram_hash_with_mask,
           "1-kernel Engram prologue: image_sentinel_mask + ~mask + lookback mask + n-gram hash");
 }

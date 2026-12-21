@@ -35,11 +35,16 @@ At `TP=4, k=7 (M=8)` with real measured `u = 22.64` unique routed experts/layer:
 * **Replicated Attention** (drops 40 AR#2 calls): Adds `+3.5 GB` weight reads/GPU (`~+0.8 ms`) to save `40 × 3.4 µs = 0.14 ms`.
 * **EP=4** (96 full `18.8 MB` experts/GPU): Throwing `u=23` experts randomly across 4 GPUs yields an expected straggler load of `~8.7` full experts (`164 MB` vs `108 MB` balanced on TP=4) — **+52% more HBM bytes on the bottleneck GPU** every layer.
 
-### Remaining Lossless Headroom on TP=4 (Estimated `~0.4–1.0 ms`)
-1. Wire the 2 remaining bit-exact compiled kernels in `hopper_verify_seam_v1.so` + 4 Python/H2D cleanups (`~60–80 µs`).
-2. Enable `pub=True` on Target MoE (merge Shared Expert + Finalize + `multimem.st`, `~80–120 µs`).
-3. Apply MoE V4 rolling `LDG.128` prefetch + local micro-fusion (`wo_a+wo_b+multimem`, `wq_a+norm+wq_b`) + same-partition L2 prefetch during SparseMLA's `11 µs` HBM-idle window (`~200–350 µs`).
-4. W4A8 QGMMA on the **3-layer Draft model only** (100% mathematically lossless via rejection sampling, `~50–80 µs`) and C++ / async double-buffered step loop (`~100–200 µs`).
+### Verified Tier 1 + Tier 2 Seam & GEMV Gains (`4.714 → 4.561 ms/step`, `-153 µs`)
+1. **Tier 1 Seam & PDL Fusion (`4.714 → 4.592 ms/step`, `-122 µs`)**: Wired `prepare_target_step_fused` + `fused_multi_group_decode_meta` (replacing 12-stream `_forked_build` + unused DeepGEMM scheduler inside `meta_cg`), inlined `num_drafted/verified` inside `rs_sharded_v3`, deferred `post_update` behind `dflash_prep`, and enabled `HOPPER_NO_PUB` cleanly.
+2. **Tier 2 Zero-L2-Pollution GEMV V7 / Split-K4 (`4.592 → 4.561 ms/step`, `-31 µs` on `code1x32`, `-101 µs` on `rand1` → `4.425 ms`)**:
+   * **Wins kept**: `wqa_wkv` N32 Split-K=4 (`PRE_L2=0`) + fused `q_kv_rmsnorm_v4_insert_splitk4_pdl` (`43×/step`, also removes `mhc_proj` Wave-2 collision), rolling `PIPE=5` 128-thread `wq_b+QRoPE` & `indexer.wq_b` (`-18 µs`), upfront 5-load `shared_w13`/`ctx_wkv` (`-19 µs`), and 128-thread `uint2` `finalize_topk_add_quad_kernel`.
+   * **Measured negative findings (reverted)**:
+     * `prefetch.global.L2` (`PRE_L2 > 0`) on stream-once dense attention weights beat V6 in isolated GPU-0 micro-benchmarks, but **regressed `+60 µs` live** by thrashing ~38 MB/layer through the 50–60 MiB L2 and evicting KV cache (`SparseMLA +25 µs`) & shared MoE experts (`MoE +80 µs`). Always keep `PRE_L2=0` with `ld.global.nc.L1::no_allocate.L2::256B` on stream-once weights.
+     * Doubling `wq_b_RoPE` threads (`256 thr/CTA` vs `128 thr/CTA`) saturated all SMs and starved concurrent `mHC_sinkhorn` (`+61 µs`).
+     * Folding `prescale_x_pack` into `router_topk` saved `-17.5 µs` on `prescale` but forced `w13` to disable `PREFETCH_BEFORE_WAIT` (`+28.5 µs`, net `-11 µs` slower).
+     * Never use `ld.global.nc` on dynamic activations `x` written by a preceding PDL / multicast (`LamportMHC`) kernel — non-coherent read-only cache loads are undefined on modified buffers and cause silent stale/NaN reads starting at the first `LamportMHC -> GEMV` PDL seam (L02). Always use coherent `ld.global` for activations.
+3. **Remaining Lossless Headroom on TP=4**: W4A8 QGMMA on the **3-layer Draft model only** (100% mathematically lossless via rejection sampling, `~50–80 µs`), Target MoE `pub=True` fusion, and C++ / async double-buffered step loop (`~100–200 µs`).
 
 ---
 

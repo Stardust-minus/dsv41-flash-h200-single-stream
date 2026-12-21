@@ -13,9 +13,11 @@ All measurements below were collected on an **8× NVIDIA H200 SXM (700W, NVSwitc
 | `code1x32` | `unified_tp4` (Humming V3) | `5.05 / 5.05` | `859.5` | `1.04 / 0.98` | `~4.5` |
 | `code1x32` | `super_pdl_tp4` (Marlin) | `4.95 / 4.95` | `833.9` | `1.07 / 1.04` | `4.37` |
 | `code1x32` | `p0_tp4` (P0 Marlin) | `4.83 / 4.84` | `866.7` | `1.04 / 0.98` | `~4.4` |
-| `code1x32` | **Ours (`unified-p2p3-prod`) r1 / r2 / r3** | **`4.71 / 4.72` med** (`4.717 / 4.714 / 4.712`) | **`906.4` med** (`932.2 / 892.0 / 906.4`) | **`1.01 / 0.97` med** | **`4.49` med** (`4.65 / 4.42 / 4.49`) |
-| `code2` (`c=2`, 16 reqs) | Stock v0.35 Base* → **Ours** | `8.805` → **`6.788 / 6.83`** | `781.3` → **`1,237.2`** | `—` → **`1.45 / 1.45`** | `4.50` |
-| `rand1` (`c=1`, 4 reqs) | Stock v0.35 Base* → **Ours** | `7.442` → **`4.603 / 4.61`** | `274.3` → `634.8`† | `—` → `1.50 / 1.44` | `3.07`† |
+| `code1x32` | `unified-p2p3-prod` (Humming V4) r1 / r2 / r3 | `4.71 / 4.72` med (`4.717 / 4.714 / 4.712`) | `906.4` med (`932.2 / 892.0 / 906.4`) | `1.01 / 0.97` med | `4.49` med (`4.65 / 4.42 / 4.49`) |
+| `code1x32` | `tier1v3` (+ Verify/Meta Seam Fusion) r1 / r2 / r3 | `4.59 / 4.60` (`4.594 / 4.594 / 4.587`) | `921.2 / 940.9 / 897.7` | `0.98 / 0.96` | `~4.45` |
+| `code1x32` | **Ours Final (`tier2v5-k7`, + Zero-L2 GEMV V7/SplitK4) r1 / r2 / r3** | **`4.56 / 4.57` avg** (`4.566 / 4.570 / 4.547`) | **`913.2` med** (`910.0 / 935.3 / 913.2`) | **`0.98 / 0.97`** | **`4.36–4.49`** |
+| `code2` (`c=2`, 16 reqs) | Stock v0.35 Base* → **Ours (`tier2v5-k7`)** | `8.805` → **`6.798 / 6.785`** | `781.3` → **`1,190.9`** (`1,264.9` T1) | `—` → **`1.52 / 1.50`** | `4.25` |
+| `rand1` (`c=1`, 4 reqs) | Stock v0.35 Base* → **Ours (`tier2v5-k7`)** | `7.442` → **`4.425 / 4.469`** | `274.3` → **`738.1`**† | `—` → **`1.28 / 1.21`** | `3.46`† |
 
 * \*Stock v0.35 Base TP=4 numbers are single-instance means from a 2×TP4 run on the same node (`code_c2`: `471.66 / 481.44 tok/s`, ITL `7.681 / 7.704 ms`).
 * Note: `code1x32` r1 was recorded prior to the `rs_v3` dual-slot fix; r2 and r3 are post-fix (`4.714 / 4.712 ms` ITL, identical step latency).
@@ -38,16 +40,16 @@ All measurements below were collected on an **8× NVIDIA H200 SXM (700W, NVSwitc
 
 ## 3. Long-Context AgentBench (8K → 128K)
 
-| Case (Context) | TP=4 `super-pdl` → **Ours TP=4** (Step `ms` / `tok/s`) | TP=8 `super-pdl` → **Ours TP=8** (Step `ms` / `tok/s`) | TTFT Reduction (Ours vs `super-pdl`) |
+| Case (Context) | TP=4 `p2p3` → **Ours TP=4 (`tier2v5-k7`)** (Step `ms` / `tok/s`) | TP=8 `super-pdl` → **Ours TP=8 (`p2p3`)** (Step `ms` / `tok/s`) | TTFT (TP4 `tier2v5-k7`) |
 |---|---:|---:|---:|
-| `new_8k` (7.1K) | `4.97` → **`4.77 ms`** (`691.9`, `acc 3.30`) | `4.10` → **`4.03 ms`** (`804.1`, `acc 3.24`) | TP4 `-23%`, TP8 `-28%` (`0.13s`) |
-| `new_32k` (30.8K) | `5.02` → **`4.84 ms`** (`702.0`, `acc 3.40`) | `4.16` → **`4.09 ms`** (`837.2`, `acc 3.42`) | TP4 `-34%` (`0.47s`), TP8 `-30%` (`0.39s`) |
-| `new_64k` (63.6K)* | `5.06` → **`4.85 ms`** (`682.3`, `acc 3.31`) | `4.17` → **`4.10 ms`** (`838.4`, `acc 3.44`) | TP4 `-33%` (`0.64s`), TP8 `-30%` (`0.53s`) |
-| `new_128k` (127.9K)* | `5.11` → **`4.86 ms`** (`734.2`, `acc 3.57`) | `4.23` → **`4.13 ms`** (`850.2`, `acc 3.51`) | TP4 `-33%` (`1.20s`), TP8 `-30%` (`0.97s`) |
-| `rewrite_32k` (30.7K) | `5.05` → **`4.81 ms`** (`706.2`, `acc 3.40`) | `4.16` → **`4.08 ms`** (`847.3`, `acc 3.46`) | Prefix-cached (`0.09s`) |
-| `rewrite_128k` (127.9K) | `5.16` → **`4.90 ms`** (`770.7`, `acc 3.78`) | `4.24` → **`4.16 ms`** (**`926.7`**, `acc 3.86`) | Prefix-cached (`0.24–0.25s`) |
-| `new_32k_nothink` (30.8K) | **`4.88 ms`** (**`1,101.7`**, `4096t`, `acc 5.38`) | `4.22 ms` (`823.7`, natural stop at `153t`) | TP4 `-35%` (`0.45s`), TP8 `-33%` (`0.36s`) |
-| `new_32k_t06` (`T=0.6`) | `5.02` → **`4.81 ms`** (`738.6`, `acc 3.55`) | `4.14` → **`4.08 ms`** (`841.5`, `acc 3.43`) | Prefix-cached (`0.08–0.09s`) |
+| `new_8k` (7.1K) | `4.77` → **`4.60 ms`** (`738.9`, `acc 3.40`) | `4.10` → **`4.03 ms`** (`804.1`, `acc 3.24`) | `0.16s` |
+| `new_32k` (30.8K) | `4.84` → **`4.66 ms`** (`746.6`, `acc 3.48`) | `4.16` → **`4.09 ms`** (`837.2`, `acc 3.42`) | `0.47s` |
+| `new_64k` (63.6K)* | `4.85` → **`4.67 ms`** (`704.7`, `acc 3.29`) | `4.17` → **`4.10 ms`** (`838.4`, `acc 3.44`) | `0.64s` |
+| `new_128k` (127.9K)* | `4.86` → **`4.71 ms`** (`707.0`, `acc 3.33`) | `4.23` → **`4.13 ms`** (`850.2`, `acc 3.51`) | `1.21s` |
+| `rewrite_32k` (30.7K) | `4.81` → **`4.71 ms`** (`753.2`, `acc 3.55`) | `4.16` → **`4.08 ms`** (`847.3`, `acc 3.46`) | `0.08s` (cached) |
+| `rewrite_128k` (127.9K) | `4.90` → **`4.78 ms`** (`772.5`, `acc 3.69`) | `4.24` → **`4.16 ms`** (**`926.7`**, `acc 3.86`) | `0.24s` (cached) |
+| `new_32k_nothink` (30.8K) | `4.88` → **`4.70 ms`** (**`901.0`**, `4096t`, `acc 4.23`) | `4.22 ms` (`823.7`, natural stop at `153t`) | `0.45s` |
+| `new_32k_t06` (`T=0.6`) | `4.81` → **`4.63 ms`** (`712.3`, `acc 3.30`) | `4.14` → **`4.08 ms`** (`841.5`, `acc 3.43`) | `0.08s` (cached) |
 
 * \*In AgentBench's sequential suite, `new_64k` and `new_128k` share ~41–44% prefix overlap with earlier prompts; see Section 4 for pure cold-start Prefill with `--no-enable-prefix-caching`.
 
@@ -74,7 +76,8 @@ Teacher-forced full-vocabulary KL divergence across 8 prompt categories (`code`,
 |---|---:|---:|---:|---|
 | `stock vs stock` (baseline run-to-run noise) | 15 | **`2.642e-3`** | `2.438–3.085e-3` | 4-GPU Marlin / FlashMLA / NCCL non-determinism |
 | `ours vs ours` (our run-to-run noise) | 15 | **`1.789e-3`** | `1.527–2.103e-3` | **32% lower self-noise** than stock |
-| **`stock × ours` (full cross-matrix)** | **36** | **`2.445e-3`** | `2.173–2.748e-3` | Top-1 agreement `98.56%`, `Max |dlogp| = 0.638` |
+| **`stock × p2p3_v2` (full cross-matrix)** | 36 | **`2.445e-3`** | `2.173–2.748e-3` | Top-1 `98.56%`, `Max \|dlogp\| = 0.638` |
+| **`stock_r1..6 vs tier2v5_r1..6` (Final)** | **6** | **`2.636e-3`** | `2.320–2.837e-3` | **6/6 PASS**, p99 `0.0382`, Top-1 **`98.60%`**, `Max \|dlogp\| = 0.677` (vs stock self-noise `1.112`) |
 
 * **Honest statistical interpretation**: Under zero bias, the expected cross-KL between two distributions with self-noise $\sigma_s^2 = 2.642\text{e-}3$ and $\sigma_c^2 = 1.789\text{e-}3$ is $(\sigma_s^2 + \sigma_c^2)/2 \approx 2.216\text{e-}3$, leaving an estimated excess shift of only **`~2.3e-4`** (`< 0.0003` nats/token). Paired across 1,656 rows: `median_diff = -1.01e-9`, `frac(cand > stock) = 45.77%`, pooled Mann-Whitney `z = +1.277` (`AUC = 0.5055`).
 * **Known coverage gaps (future hardening)**: Prompts `>16K` (testing candidate Indexer L24–L36 at long context), batched `B>1` teacher-forcing, and stochastic `top_p/top_k/min_p` chi-squared tests on `hopper_sharded_rs_v3`.

@@ -347,6 +347,11 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
         def _fast_get_num_drafted_and_verified(
             self: Any, input_batch: InputBatch
         ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+            cached = getattr(self, "_hopper_cached_ndv", None)
+            if cached is not None:
+                self._hopper_cached_ndv = None
+                if cached[0] is input_batch:
+                    return cached[1], cached[2]
             if self.speculator is None or input_batch.num_draft_tokens_per_req is None:
                 return None, None
             dt = self.req_states.draft_tokens
@@ -658,12 +663,31 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
                     and v3_control is not None
                     and rs.num_speculative_steps <= 15
                 ):
+                    dt_prev = None
+                    nd_out = None
+                    nv_out = None
+                    if (
+                        not os.environ.get("HOPPER_NO_VERIFY_SEAM")
+                        and int(self.model_state.num_new_sampled_tokens_per_step) == 1
+                        and input_batch.num_draft_tokens_per_req is not None
+                        and self.req_states.draft_tokens.dtype == torch.int64
+                        and self.req_states.draft_tokens.ndim == 2
+                        and self.req_states.draft_tokens.stride(-1) == 1
+                    ):
+                        dt_prev = self.req_states.draft_tokens
+                        nd_out = torch.empty(
+                            (num_reqs,), dtype=torch.int64, device=local_logits.device
+                        )
+                        nv_out = torch.empty(
+                            (num_reqs,), dtype=torch.int64, device=local_logits.device
+                        )
                     logger.info_once(
                         "DeepSeek-V4.1 Hopper: Zero-grid.sync() Persistent Vocab-Sharded RS V3 active "
-                        "(NVSwitch multicast=%s, vocab_local=%d, world=%d)",
+                        "(NVSwitch multicast=%s, vocab_local=%d, world=%d, inline_ndv=%s)",
                         sharded_multicast_v3 != 0,
                         vocab_local,
                         sharded_world,
+                        dt_prev is not None,
                     )
                     sampled, num_sampled, num_rejected = rs_v3_ext.sharded_rs_v3(
                         local_logits,
@@ -685,9 +709,9 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
                         ss.min_p.gpu if do_min_p else None,
                         ss.top_k.gpu if do_top_k else None,
                         ss.top_p.gpu if do_top_p else None,
-                        None,
-                        None,
-                        None,
+                        dt_prev,
+                        nd_out,
+                        nv_out,
                         v3_control,
                         sharded_peers_v3,
                         sharded_multicast_v3,
@@ -705,6 +729,8 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
                         -1,
                         torch.cuda.current_stream(local_logits.device).cuda_stream,
                     )
+                    if nd_out is not None and nv_out is not None:
+                        self._hopper_cached_ndv = (input_batch, nd_out, nv_out)
                 else:
                     ep = sharded_epoch_v2[0]
                     sharded_epoch_v2[0] = (ep + 1) & 0x7FFFFFFF
@@ -881,11 +907,98 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
         orig_combine = mr_mod.combine_sampled_and_draft_tokens
         orig_prepare_attn = mr_mod.GPUModelRunner.prepare_attn
 
+        seam_ext = (
+            None
+            if os.environ.get("HOPPER_NO_VERIFY_SEAM")
+            else _load_hopper_ext("hopper_verify_seam_v1")
+        )
+
+        # Defer _post_update_kernel into DSparkSpeculator.propose's
+        # seam_ext.post_update_and_dflash_prep_3grp(do_post_update=True) when safe!
+        if seam_ext is not None and hasattr(seam_ext, "post_update_and_dflash_prep_3grp"):
+            orig_sample_tokens = mr_mod.GPUModelRunner.sample_tokens
+            orig_postprocess_sampled = mr_mod.GPUModelRunner.postprocess_sampled
+
+            def _fast_postprocess_sampled(
+                self: Any,
+                idx_mapping: torch.Tensor,
+                sampled_tokens: torch.Tensor,
+                num_sampled: torch.Tensor,
+                num_rejected: torch.Tensor,
+                query_start_loc: torch.Tensor | None = None,
+                draft_tokens: torch.Tensor | None = None,
+            ) -> None:
+                if (
+                    getattr(self, "_hopper_allow_defer_pu", False)
+                    and draft_tokens is None
+                    and query_start_loc is not None
+                    and self.is_last_pp_rank
+                    and self.speculator is not None
+                    and hasattr(self.speculator, "_hopper_pending_post_update")
+                    and sampled_tokens.dtype == torch.int64
+                    and sampled_tokens.ndim == 2
+                    and sampled_tokens.stride(-1) == 1
+                ):
+                    output_bin_counts = self.sampler.penalties_state.output_bin_counts
+                    self.speculator._hopper_pending_post_update = (
+                        idx_mapping,
+                        self.req_states.num_computed_tokens.gpu,
+                        self.req_states.last_sampled_tokens,
+                        output_bin_counts,
+                        sampled_tokens,
+                        num_sampled,
+                        num_rejected,
+                        query_start_loc,
+                        self.req_states.all_token_ids.gpu,
+                        self.req_states.total_len.gpu,
+                    )
+                    return
+                orig_postprocess_sampled(
+                    self,
+                    idx_mapping,
+                    sampled_tokens,
+                    num_sampled,
+                    num_rejected,
+                    query_start_loc,
+                    draft_tokens,
+                )
+
+            def _fast_sample_tokens(self: Any, grammar_output: Any) -> Any:
+                can_defer = (
+                    not os.environ.get("HOPPER_NO_VERIFY_SEAM")
+                    and self.is_last_pp_rank
+                    and self.speculator is not None
+                    and hasattr(self.speculator, "_hopper_pending_post_update")
+                    and self.pcp_manager is None
+                )
+                self._hopper_allow_defer_pu = can_defer
+                try:
+                    return orig_sample_tokens(self, grammar_output)
+                finally:
+                    self._hopper_allow_defer_pu = False
+                    if self.speculator is not None:
+                        pu = getattr(self.speculator, "_hopper_pending_post_update", None)
+                        if pu is not None:
+                            self.speculator._hopper_pending_post_update = None
+                            from vllm.v1.worker.gpu.input_batch import (
+                                post_update as _vllm_post_update,
+                            )
+
+                            _vllm_post_update(*pu)
+
+            mr_mod.GPUModelRunner.postprocess_sampled = _fast_postprocess_sampled
+            mr_mod.GPUModelRunner.sample_tokens = _fast_sample_tokens
+
         prep_state: dict[str, Any] = {
             "active": False,
+            "runner": None,
             "expand": None,
             "pos_seq": None,
+            "deferred": None,
         }
+        h2d_cpu = torch.empty((4, 128), dtype=torch.int64, pin_memory=True)
+        h2d_gpu = torch.empty((4, 128), dtype=torch.int64, device=device)
+        h2d_slot = [0]
 
         def _fast_expand_idx_mapping(
             idx_mapping: torch.Tensor,
@@ -981,6 +1094,40 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
                     and draft_tokens.dtype in (torch.int32, torch.int64)
                     and draft_tokens.stride(-1) == 1
                 ):
+                    runner = prep_state["runner"]
+                    if (
+                        seam_ext is not None
+                        and hasattr(seam_ext, "prepare_target_step_fused")
+                        and runner is not None
+                        and runner.pcp_manager is None
+                        and runner.fast_prefill is None
+                        and runner.block_tables.num_kv_cache_groups > 0
+                        and runner.block_tables.cp_size == 1
+                        and draft_tokens.dtype == torch.int64
+                    ):
+                        prep_state["deferred"] = (
+                            input_ids,
+                            positions,
+                            seq_lens_full,
+                            idx_mapping,
+                            query_start_loc,
+                            cu_num_logits,
+                            num_comp,
+                            prefill_len,
+                            last_sampled_tokens,
+                            draft_tokens,
+                            eidx_out,
+                            elpos_out,
+                            int(total_num_logits),
+                            int(num_new_sampled_tokens),
+                            None,  # qsl_dst (already in place)
+                            None,  # is_padding (already filled)
+                        )
+                        return torch.empty(
+                            (total_num_logits,),
+                            dtype=torch.int64,
+                            device=input_ids.device,
+                        )
                     logger.info_once(
                         "DeepSeek-V4.1 Hopper: fused PDL prepare_decode_batch_meta active"
                     )
@@ -1022,20 +1169,218 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
             )
 
         def _fast_prepare_inputs(self: Any, *args: Any, **kwargs: Any) -> InputBatch:
+            prep_state["deferred"] = None
+            if (
+                seam_ext is not None
+                and hasattr(seam_ext, "prepare_target_step_fused")
+                and len(args) == 4
+                and not kwargs
+            ):
+                scheduler_output, batch_req_state, batch_desc, _ = args
+                num_reqs = len(batch_req_state.req_ids)
+                draft_tokens_sched = scheduler_output.scheduled_spec_decode_tokens
+                if (
+                    not batch_req_state.has_prefill
+                    and self.pcp_manager is None
+                    and self.adaptive_verification is None
+                    and self.fast_prefill is None
+                    and self.model_config.rswa_window is None
+                    and self.block_tables.num_kv_cache_groups > 0
+                    and self.block_tables.cp_size == 1
+                    and self.model_state.num_new_sampled_tokens_per_step == 1
+                    and draft_tokens_sched
+                    and 0 < num_reqs <= 16
+                    and self.req_states.draft_tokens.dtype == torch.int64
+                    and self.req_states.draft_tokens.stride(-1) == 1
+                    and self.input_buffers.input_ids.dtype == torch.int32
+                    and self.input_buffers.positions.dtype == torch.int64
+                    and self.input_buffers.seq_lens.dtype == torch.int32
+                    and self.input_buffers.query_start_loc.dtype == torch.int32
+                    and self.req_states.num_computed_tokens.gpu.dtype == torch.int32
+                    and self.req_states.prefill_len.gpu.dtype == torch.int32
+                    and self.req_states.last_sampled_tokens.dtype
+                    in (torch.int32, torch.int64)
+                ):
+                    import vllm.envs as _envs
+
+                    num_tokens = batch_req_state.num_tokens
+                    num_tokens_after_padding = max(num_tokens, batch_desc.num_tokens)
+                    req_ids = batch_req_state.req_ids
+                    num_scheduled_tokens_np = batch_req_state.num_scheduled_tokens
+                    idx_mapping_np = batch_req_state.idx_mapping_np
+                    num_draft_tokens_per_req = batch_req_state.num_draft_tokens_np
+                    if num_draft_tokens_per_req is None:
+                        num_draft_tokens_per_req = np.zeros(num_reqs, dtype=np.int32)
+                    total_num_draft_tokens = int(num_draft_tokens_per_req.sum())
+                    total_num_logits = num_reqs + total_num_draft_tokens
+                    num_logits_np = num_draft_tokens_per_req + 1
+                    cu_num_logits_np = np.empty(num_reqs + 1, dtype=np.int32)
+                    cu_num_logits_np[0] = 0
+                    np.cumsum(num_logits_np, out=cu_num_logits_np[1:])
+
+                    num_reqs_padded = batch_desc.num_reqs or num_reqs
+                    query_start_loc_np = np.empty(
+                        self.max_num_reqs + 1, dtype=np.int32
+                    )
+                    query_start_loc_np[0] = 0
+                    np.cumsum(
+                        num_scheduled_tokens_np,
+                        out=query_start_loc_np[1 : num_reqs + 1],
+                    )
+                    query_start_loc_np[num_reqs + 1 :] = num_tokens
+
+                    # Pack idx_mapping (i64) + cu_num_logits (i32) + query_start_loc (i32)
+                    # into ONE single 4-ring pinned H2D DMA (replaces 3x async_tensor_h2d + fill_)!
+                    slot = h2d_slot[0] & 3
+                    h2d_slot[0] += 1
+                    cpu_row = h2d_cpu[slot]
+                    gpu_row = h2d_gpu[slot]
+                    cpu_row[:num_reqs].numpy()[:] = idx_mapping_np
+                    off_cu = 2 * num_reqs
+                    off_qsl = off_cu + num_reqs + 1
+                    cpu_i32 = cpu_row.view(torch.int32).numpy()
+                    cpu_i32[off_cu:off_qsl] = cu_num_logits_np
+                    cpu_i32[off_qsl : off_qsl + num_reqs + 1] = query_start_loc_np[
+                        : num_reqs + 1
+                    ]
+                    n_i64 = (off_qsl + num_reqs + 2) // 2
+                    gpu_row[:n_i64].copy_(cpu_row[:n_i64], non_blocking=True)
+
+                    idx_mapping = gpu_row[:num_reqs]
+                    gpu_i32 = gpu_row.view(torch.int32)
+                    cu_num_logits = gpu_i32[off_cu:off_qsl]
+                    qsl_src = gpu_i32[off_qsl : off_qsl + num_reqs + 1]
+
+                    eidx = torch.empty(
+                        total_num_logits, dtype=torch.int64, device=self.device
+                    )
+                    elpos = torch.empty(
+                        total_num_logits, dtype=torch.int32, device=self.device
+                    )
+                    logits_placeholder = torch.empty(
+                        total_num_logits, dtype=torch.int64, device=self.device
+                    )
+                    is_padding = self.input_buffers.is_padding[
+                        :num_tokens_after_padding
+                    ]
+                    prep_state["deferred"] = (
+                        self.input_buffers.input_ids,
+                        self.input_buffers.positions,
+                        self.input_buffers.seq_lens,
+                        idx_mapping,
+                        qsl_src,
+                        cu_num_logits,
+                        self.req_states.num_computed_tokens.gpu,
+                        self.req_states.prefill_len.gpu,
+                        self.req_states.last_sampled_tokens,
+                        self.req_states.draft_tokens,
+                        eidx,
+                        elpos,
+                        int(total_num_logits),
+                        1,
+                        self.input_buffers.query_start_loc,
+                        is_padding if _envs.VLLM_MOE_SKIP_PADDING else None,
+                    )
+                    num_computed_tokens_np = self.req_states.num_computed_tokens_np[
+                        idx_mapping_np
+                    ]
+                    seq_lens_cpu_upper_bound_np = np.zeros(
+                        num_reqs_padded, dtype=np.int32
+                    )
+                    np.add(
+                        num_computed_tokens_np,
+                        num_scheduled_tokens_np,
+                        out=seq_lens_cpu_upper_bound_np[:num_reqs],
+                    )
+                    seq_lens_cpu_upper_bound = torch.from_numpy(
+                        seq_lens_cpu_upper_bound_np
+                    )
+                    logger.info_once(
+                        "DeepSeek-V4.1 Hopper: 1-H2D packed decode prepare_inputs active"
+                    )
+                    return InputBatch(
+                        req_ids=req_ids,
+                        num_reqs=num_reqs,
+                        num_reqs_after_padding=num_reqs_padded,
+                        idx_mapping=idx_mapping,
+                        idx_mapping_np=idx_mapping_np,
+                        expanded_idx_mapping=eidx,
+                        expanded_local_pos=elpos,
+                        num_scheduled_tokens=num_scheduled_tokens_np,
+                        num_tokens=num_tokens,
+                        num_tokens_after_padding=num_tokens_after_padding,
+                        num_draft_tokens=total_num_draft_tokens,
+                        num_draft_tokens_per_req=num_draft_tokens_per_req,
+                        num_admitted_draft_tokens=None,
+                        query_start_loc=self.input_buffers.query_start_loc,
+                        query_start_loc_np=query_start_loc_np,
+                        seq_lens=self.input_buffers.seq_lens[:num_reqs_padded],
+                        seq_lens_cpu_upper_bound=seq_lens_cpu_upper_bound,
+                        dcp_local_seq_lens=None,
+                        num_computed_tokens_np=num_computed_tokens_np,
+                        prefill_len_np=batch_req_state.prefill_len_np,
+                        num_computed_prefill_tokens_np=batch_req_state.num_computed_prefill_tokens_np,
+                        is_prefilling_np=batch_req_state.is_prefilling_np,
+                        has_prefill=False,
+                        prefill_runs_as_decode_np=batch_req_state.prefill_runs_as_decode_np,
+                        decode_graph_eligible=batch_req_state.decode_graph_eligible,
+                        max_seq_len_np=batch_req_state.max_seq_len_np,
+                        input_ids=self.input_buffers.input_ids[
+                            :num_tokens_after_padding
+                        ],
+                        positions=self.input_buffers.positions[
+                            :num_tokens_after_padding
+                        ],
+                        is_padding=is_padding,
+                        logits_indices=logits_placeholder,
+                        cu_num_logits=cu_num_logits,
+                        cu_num_logits_np=cu_num_logits_np,
+                        has_structured_output_reqs=scheduler_output.has_structured_output_requests,
+                        prompt_lens=None,
+                        fast_prefill=None,
+                        max_query_len=None,
+                    )
+
             prep_state["active"] = True
+            prep_state["runner"] = self
             prep_state["expand"] = None
             prep_state["pos_seq"] = None
+            prep_state["deferred"] = None
             try:
                 return orig_prepare_inputs(self, *args, **kwargs)
+            except Exception:
+                prep_state["deferred"] = None
+                raise
             finally:
                 prep_state["active"] = False
+                prep_state["runner"] = None
                 prep_state["expand"] = None
                 prep_state["pos_seq"] = None
 
         def _fast_prepare_attn(
             self: Any, input_batch: InputBatch
         ) -> tuple[tuple[torch.Tensor, ...], torch.Tensor]:
+            deferred = prep_state["deferred"]
+            prep_state["deferred"] = None
             if self.pcp_manager is not None:
+                if deferred is not None:
+                    (
+                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
+                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
+                        d_qsl_dst, d_ispad,
+                    ) = deferred
+                    if d_qsl_dst is not None:
+                        d_qsl_dst[: d_qsl.shape[0]].copy_(d_qsl)
+                        d_qsl_dst[d_qsl.shape[0] :].fill_(int(input_batch.num_tokens))
+                        d_qsl = d_qsl_dst
+                    if d_ispad is not None:
+                        d_ispad[: int(input_batch.num_tokens)].fill_(False)
+                        d_ispad[int(input_batch.num_tokens) :].fill_(True)
+                    input_batch.logits_indices = rs_ext.prepare_decode_batch_meta_inplace(
+                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
+                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
+                        torch.cuda.current_stream(d_ids.device).cuda_stream,
+                    )
                 return orig_prepare_attn(self, input_batch)
             bt = self.block_tables
             if (
@@ -1056,6 +1401,78 @@ def _install_hopper_rejection_sampler(rs_ext: Any, device: torch.device) -> None
                 mask_sw = bt.has_sliding_window_groups and num_comp is not None
                 if not mask_sw:
                     num_comp = bt.sliding_window_reach
+                if deferred is not None and seam_ext is not None:
+                    (
+                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
+                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
+                        d_qsl_dst, d_ispad,
+                    ) = deferred
+                    qsl_match = (
+                        d_qsl is input_batch.query_start_loc
+                        or d_qsl_dst is input_batch.query_start_loc
+                    )
+                    if (
+                        d_idx is input_batch.idx_mapping
+                        and qsl_match
+                        and (not mask_sw or d_nc is num_comp)
+                    ):
+                        logger.info_once(
+                            "DeepSeek-V4.1 Hopper: 1-kernel prepare_target_step_fused active (meta + bt + slots + qsl)"
+                        )
+                        input_batch.logits_indices = seam_ext.prepare_target_step_fused(
+                            None,
+                            d_dt,
+                            d_ispad,
+                            int(input_batch.num_tokens),
+                            int(input_batch.num_tokens_after_padding),
+                            d_ids,
+                            d_pos,
+                            d_seql,
+                            d_idx,
+                            d_qsl,
+                            d_cu,
+                            d_nc,
+                            d_pfl,
+                            d_ls,
+                            d_eo,
+                            d_elo,
+                            d_tot,
+                            d_nns,
+                            bt.block_table_ptrs,
+                            bt.input_block_table_ptrs,
+                            bt.block_table_strides,
+                            bt.num_blocks.gpu,
+                            bt.sliding_window_reach,
+                            bt.block_sizes_tensor,
+                            bt.slot_mapping_enabled,
+                            bt.slot_mappings,
+                            bt.num_kv_cache_groups,
+                            num_rows,
+                            bt_mod.PAD_SLOT_ID,
+                            mask_sw,
+                            torch.cuda.current_stream(d_ids.device).cuda_stream,
+                            d_qsl_dst,
+                        )
+                        block_tables = tuple(
+                            t[:num_reqs_padded] for t in bt.input_block_tables
+                        )
+                        slot_mappings = bt.slot_mappings[
+                            :, : input_batch.num_tokens_after_padding
+                        ]
+                        return block_tables, slot_mappings
+                    # Fallback if mismatch: materialize deferred meta first
+                    if d_qsl_dst is not None:
+                        d_qsl_dst[: d_qsl.shape[0]].copy_(d_qsl)
+                        d_qsl_dst[d_qsl.shape[0] :].fill_(int(input_batch.num_tokens))
+                        d_qsl = d_qsl_dst
+                    if d_ispad is not None:
+                        d_ispad[: int(input_batch.num_tokens)].fill_(False)
+                        d_ispad[int(input_batch.num_tokens) :].fill_(True)
+                    input_batch.logits_indices = rs_ext.prepare_decode_batch_meta_inplace(
+                        d_ids, d_pos, d_seql, d_idx, d_qsl, d_cu, d_nc,
+                        d_pfl, d_ls, d_dt, d_eo, d_elo, d_tot, d_nns,
+                        torch.cuda.current_stream(d_ids.device).cuda_stream,
+                    )
                 logger.info_once(
                     "DeepSeek-V4.1 Hopper: fused PDL prepare_attn (gather_bt_and_slots) active"
                 )
@@ -1419,6 +1836,8 @@ class DeepseekV41MetadataGraphModelState(DeepseekV41ModelState):
                     kv_cache_config,
                     **kwargs,
                 ),
+                input_batch=input_batch,
+                slot_mappings=slot_mappings,
             )
         if not for_capture and self.graphs.can_record(attn_groups):
             key = self.graphs.key(input_batch, cudagraph_mode)

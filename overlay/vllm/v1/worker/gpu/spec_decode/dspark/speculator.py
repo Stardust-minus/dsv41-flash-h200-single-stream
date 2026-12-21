@@ -91,6 +91,7 @@ class DSparkSpeculator(DFlashSpeculator):
         self._fuse_markov_bias: bool = False
         self._hopper_meta_stream = torch.cuda.Stream(device=device)
         self._hopper_meta_events = (torch.cuda.Event(), torch.cuda.Event())
+        self._hopper_pending_post_update: tuple[Any, ...] | None = None
 
     def load_model(self, target_model: torch.nn.Module) -> None:
         super().load_model(target_model)
@@ -552,6 +553,18 @@ class DSparkSpeculator(DFlashSpeculator):
         from vllm.models.deepseek_v41.nvidia.quantization import _load_hopper_ext
         from vllm.v1.worker.gpu.spec_decode.dflash import speculator as df_mod
 
+        pending_pu = getattr(self, "_hopper_pending_post_update", None)
+        self._hopper_pending_post_update = None
+
+        def _flush_pending_pu() -> None:
+            nonlocal pending_pu
+            if pending_pu is not None:
+                from vllm.v1.worker.gpu.input_batch import post_update as _vllm_post_update
+
+                pu = pending_pu
+                pending_pu = None
+                _vllm_post_update(*pu)
+
         rs_ext = (
             None
             if _os.environ.get("HOPPER_NO_REJ")
@@ -567,6 +580,7 @@ class DSparkSpeculator(DFlashSpeculator):
             and self._context_slot_mappings.dtype == torch.int64
         )
         if not can_fuse_3grp:
+            _flush_pending_pu()
             return super().propose(
                 input_batch,
                 attn_metadata,
@@ -678,19 +692,50 @@ class DSparkSpeculator(DFlashSpeculator):
             assert aux_hidden_states is not None and self._aux_staging is not None
             num_context = self._num_graph_context_tokens(batch_desc.num_reqs)
             fused_aux_rows = min(num_target_tokens, num_context)
+            do_pu = False
+            pu_num_comp = num_sampled
+            pu_last_samp = last_sampled
+            pu_obc = None
+            pu_samp_toks = last_sampled
+            pu_all_toks = num_sampled
+            pu_tot_len = num_sampled
+            if (
+                pending_pu is not None
+                and pending_pu[0] is input_batch.idx_mapping
+                and pending_pu[5] is num_sampled
+                and pending_pu[6] is num_rejected
+                and pending_pu[7] is input_batch.query_start_loc
+                and pending_pu[1].dtype == torch.int32
+                and pending_pu[2].dtype == torch.int64
+                and pending_pu[4].dtype == torch.int64
+                and pending_pu[8].dtype == torch.int32
+                and pending_pu[9].dtype == torch.int32
+                and (pending_pu[3] is None or pending_pu[3].dtype == torch.int32)
+            ):
+                do_pu = True
+                pu_num_comp = pending_pu[1]
+                pu_last_samp = pending_pu[2]
+                pu_obc = pending_pu[3]
+                pu_samp_toks = pending_pu[4]
+                pu_all_toks = pending_pu[8]
+                pu_tot_len = pending_pu[9]
+                pending_pu = None
+            else:
+                _flush_pending_pu()
             logger.info_once(
-                "DeepSeek-V4.1 Hopper DSpark: fused prepare_dflash_inputs_3grp + 3-way aux_cat active"
+                "DeepSeek-V4.1 Hopper DSpark: fused prepare_dflash_inputs_3grp + 3-way aux_cat active (post_update=%s)",
+                do_pu,
             )
             seam_ext.post_update_and_dflash_prep_3grp(
-                num_sampled,  # unused when do_post_update=False
-                last_sampled,
-                None,
-                last_sampled,  # unused when do_post_update=False
+                pu_num_comp,
+                pu_last_samp,
+                pu_obc,
+                pu_samp_toks,
                 num_sampled,
                 num_rejected,
-                num_sampled,  # unused when do_post_update=False
-                num_sampled,  # unused when do_post_update=False
-                False,
+                pu_all_toks,
+                pu_tot_len,
+                do_pu,
                 self.input_buffers.input_ids,
                 self.input_buffers.positions,
                 self.input_buffers.is_padding,
@@ -739,6 +784,7 @@ class DSparkSpeculator(DFlashSpeculator):
                 torch.cuda.current_stream(self.device).cuda_stream,
             )
         else:
+            _flush_pending_pu()
             logger.info_once(
                 "DeepSeek-V4.1 Hopper DSpark: fused 3-group prepare_dflash_inputs_3grp active"
             )

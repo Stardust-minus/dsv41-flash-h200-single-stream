@@ -370,6 +370,8 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
             )
             _scales_ok = True
         elif _is_humming:
+            from .quantization import _hopper_unpack_humming_scale2
+
             _is_tp4_moe = (
                 routed_layer.w13_weight.shape == (num_e, 80, 10240)
                 and routed_layer.w2_weight.shape == (num_e, 10, 40960)
@@ -378,15 +380,15 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
                 routed_layer.w13_weight.shape == (num_e, 80, 6144)
                 and routed_layer.w2_weight.shape == (num_e, 6, 40960)
             )
+            _n_inter_chk = 576 if _is_tp4_moe else 320
+            _g1_f32 = _hopper_unpack_humming_scale2(
+                exp, "g1_alphas", num_e, 2 * _n_inter_chk
+            )
+            _g2_f32 = _hopper_unpack_humming_scale2(exp, "g2_alphas", num_e, 5120)
             _scales_ok = (
-                exp.g1_alphas is not None
-                and exp.g2_alphas is not None
-                and exp.g1_alphas.dtype == torch.float32
-                and exp.g2_alphas.dtype == torch.float32
-                and exp.g1_alphas.shape == (num_e,)
-                and exp.g2_alphas.shape == (num_e,)
-                and exp.g1_alphas.is_contiguous()
-                and exp.g2_alphas.is_contiguous()
+                _g1_f32 is not None
+                and _g2_f32 is not None
+                and (moe_ext is moe_v4_ext or (_g1_f32.ndim == 1 and _g2_f32.ndim == 1))
             )
         else:
             return None
@@ -426,6 +428,18 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
 
         # Split Router V6 (0 atomics, 96-CTA Target 1-wave w/ 32-CTA mHC V3) or V5 fallback:
         # launch shared_experts.maybe_forward_async BETWEEN router_gemm and router_topk_route!
+        # Separate prescale_x_pack lets w13 run PREFETCH_BEFORE_WAIT=true (preloading W13 scales/weights
+        # during prescale -> -11 us/step faster live than folded prescale with PREFETCH=false).
+        # Keep folded prescale opt-in via HOPPER_USE_FOLD_PRESCALE=1.
+        fold_prescale = (
+            use_router_v6
+            and _is_humming
+            and moe_ext is moe_v4_ext
+            and num_routes > 12
+            and os.environ.get("HOPPER_USE_FOLD_PRESCALE") == "1"
+            and not os.environ.get("HOPPER_NO_FOLD_PRESCALE")
+            and hasattr(router_v6_ext, "router_topk_route_prescale_v6")
+        )
         if use_router_v6:
             assert router_v6_ext is not None and w_pack_v6 is not None
             v6_partials = _hopper_router_v6_scratch(dev.index)
@@ -443,22 +457,42 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
                 shared_overlapping = self.experts._shared_experts.maybe_forward_async(
                     hidden_states
                 )
-            router_v6_ext.router_topk_route_v6(
-                v6_partials,
-                self.gate.e_score_correction_bias.data,
-                bias_vl.data if use_vl else None,
-                input_ids if use_vl else None,
-                is_padding,
-                topk_weights,
-                topk_ids,
-                route_idx,
-                route_buf,
-                m,
-                float(self.routed_scaling_factor),
-                int(self.image_sentinel_lo) if use_vl else 0,
-                gemm_splits,
-                stream_ptr,
-            )
+            if fold_prescale:
+                router_v6_ext.router_topk_route_prescale_v6(
+                    v6_partials,
+                    self.gate.e_score_correction_bias.data,
+                    bias_vl.data if use_vl else None,
+                    input_ids if use_vl else None,
+                    is_padding,
+                    topk_weights,
+                    topk_ids,
+                    route_idx,
+                    route_buf,
+                    hidden_states,
+                    out_permuted,
+                    m,
+                    float(self.routed_scaling_factor),
+                    int(self.image_sentinel_lo) if use_vl else 0,
+                    gemm_splits,
+                    stream_ptr,
+                )
+            else:
+                router_v6_ext.router_topk_route_v6(
+                    v6_partials,
+                    self.gate.e_score_correction_bias.data,
+                    bias_vl.data if use_vl else None,
+                    input_ids if use_vl else None,
+                    is_padding,
+                    topk_weights,
+                    topk_ids,
+                    route_idx,
+                    route_buf,
+                    m,
+                    float(self.routed_scaling_factor),
+                    int(self.image_sentinel_lo) if use_vl else 0,
+                    gemm_splits,
+                    stream_ptr,
+                )
         else:
             gemm_splits, gemm_wk = (5, 8) if is_target_moe else (10, 4)
             router_ext.router_gemm_v5(
@@ -497,13 +531,19 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
                 stream_ptr,
             )
         clamp_val = float(self.swiglu_limit) if self.swiglu_limit is not None else 0.0
-        pub_ctx = None if defer else getattr(self, "_hopper_publish_ctx", None)
+        pub_ctx = (
+            getattr(self, "_hopper_target_pub_ctx", None)
+            if defer
+            else getattr(self, "_hopper_publish_ctx", None)
+        )
         pub_target = None
+        pub_mhc_stream = pub_ctx[0] if pub_ctx is not None else None
         if (
             pub_ctx is not None
             and not os.environ.get("HOPPER_NO_PUB")
-            and not self.reduce_results
+            and (defer or not self.reduce_results)
             and hasattr(moe_ext, "mxfp4_moe_finalize_publish")
+            and (not defer or (_is_humming and hasattr(moe_ext, "mxfp4_moe_humming_w13_prero")))
         ):
             from .ops.mhc import (
                 PublishedAttentionOutput,
@@ -516,10 +556,11 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
 
         if defer:
             logger.info_once(
-                "DeepSeek-V4.1 Hopper MoE: Fused Router %s + Pre-routed %s MXFP4 MoE active (deferred, n_inter=%d)",
+                "DeepSeek-V4.1 Hopper MoE: Fused Router %s + Pre-routed %s MXFP4 MoE active (deferred, n_inter=%d, pub=%s)",
                 "V6" if use_router_v6 else "V5",
                 "Humming-V4" if (_is_humming and moe_ext is moe_v4_ext) else ("Humming-V3" if _is_humming else "Marlin"),
                 n_inter,
+                pub_target is not None,
             )
         else:
             logger.info_once(
@@ -531,23 +572,109 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
                 n_inter,
                 pub_target is not None,
             )
-        if _is_humming:
-            moe_ext.mxfp4_moe_humming_deferred_prero(
+        # Split W13 / SwiGLU+W2 + direct multicast publish path (Target 37L & Draft 2L):
+        # Join shared_stream & mhc_stream right after W13 (both finished ~20-30 us earlier -> 0 stall!)
+        # so swiglu_pack -> w2 -> finalize_topk_publish -> LamportMHC stays 100% PDL-unbroken!
+        if (
+            pub_target is not None
+            and _is_humming
+            and hasattr(moe_ext, "mxfp4_moe_humming_w13_prero")
+            and hasattr(moe_ext, "mxfp4_moe_humming_swiglu_w2_prero")
+        ):
+            from .ops.mhc import PublishedAttentionOutput
+
+            moe_ext.mxfp4_moe_humming_w13_prero(
                 hidden_states,
                 routed_layer.w13_weight,
-                routed_layer.w2_weight,
                 exp.w1_scale,
+                _g1_f32,
+                route_buf,
+                inter13_splits,
+                out_permuted,
+                num_routes,
+                stream_ptr,
+                fold_prescale,
+            )
+            if shared_overlapping:
+                self.experts._shared_experts.wait()
+                shared_output = self.experts._shared_experts.output
+            elif self.shared_experts is not None:
+                shared_output = self.shared_experts(hidden_states)
+            else:
+                shared_output = None
+            if pub_mhc_stream is not None:
+                torch.cuda.current_stream(dev).wait_stream(pub_mhc_stream)
+            moe_ext.mxfp4_moe_humming_swiglu_w2_prero(
+                routed_layer.w2_weight,
                 exp.w2_scale,
-                exp.g1_alphas,
-                exp.g2_alphas,
+                _g2_f32,
                 route_buf,
                 inter13_splits,
                 inter_out,
                 out_permuted,
+                n_inter,
                 num_routes,
                 clamp_val,
                 stream_ptr,
             )
+            logger.info_once(
+                "DeepSeek-V4.1 Hopper MoE: unbroken PDL swiglu->w2->finalize_publish->LamportMHC active (E=%d, K=%d)",
+                num_e,
+                top_k,
+            )
+            moe_ext.mxfp4_moe_finalize_publish(
+                out_permuted,
+                topk_weights,
+                shared_output,
+                pub_target._stage_state,
+                int(pub_target._multicast),
+                int(pub_target.tp),
+                int(pub_target.rank),
+                int(pub_target.capacity),
+                1,
+                m,
+                top_k,
+                5120,
+                stream_ptr,
+            )
+            return PublishedAttentionOutput(m)
+
+        if _is_humming:
+            if moe_ext is moe_v4_ext:
+                moe_ext.mxfp4_moe_humming_deferred_prero(
+                    hidden_states,
+                    routed_layer.w13_weight,
+                    routed_layer.w2_weight,
+                    exp.w1_scale,
+                    exp.w2_scale,
+                    _g1_f32,
+                    _g2_f32,
+                    route_buf,
+                    inter13_splits,
+                    inter_out,
+                    out_permuted,
+                    num_routes,
+                    clamp_val,
+                    stream_ptr,
+                    fold_prescale,
+                )
+            else:
+                moe_ext.mxfp4_moe_humming_deferred_prero(
+                    hidden_states,
+                    routed_layer.w13_weight,
+                    routed_layer.w2_weight,
+                    exp.w1_scale,
+                    exp.w2_scale,
+                    _g1_f32,
+                    _g2_f32,
+                    route_buf,
+                    inter13_splits,
+                    inter_out,
+                    out_permuted,
+                    num_routes,
+                    clamp_val,
+                    stream_ptr,
+                )
         else:
             moe_ext.mxfp4_moe_deferred_prero(
                 hidden_states,
@@ -586,6 +713,8 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
         if pub_target is not None:
             from .ops.mhc import PublishedAttentionOutput
 
+            if pub_mhc_stream is not None:
+                torch.cuda.current_stream(dev).wait_stream(pub_mhc_stream)
             logger.info_once(
                 "DeepSeek-V4.1 Hopper Draft MoE: fused finalize_topk + add + AllReduceMHC multicast publish active"
             )
@@ -624,8 +753,8 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
                     routed_layer.w2_weight,
                     exp.w1_scale,
                     exp.w2_scale,
-                    exp.g1_alphas,
-                    exp.g2_alphas,
+                    _g1_f32,
+                    _g2_f32,
                     topk_weights,
                     route_buf,
                     inter13_splits,
@@ -819,8 +948,10 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
         """`forward` with the routed top-k reduction and all-reduce left open."""
         fast = self._try_hopper_fused_moe(hidden_states, input_ids, defer=True)
         if fast is not None:
-            assert isinstance(fast, MoEOutput)
-            return fast
+            from .ops.mhc import PublishedAttentionOutput
+
+            assert isinstance(fast, (MoEOutput, PublishedAttentionOutput))
+            return fast  # type: ignore[return-value]
         # The runner's custom op returns tensors only, so run its body directly.
         shared_output, routed = _unpack(
             self.experts._forward_impl(
@@ -1460,12 +1591,26 @@ class DeepseekV4DecoderLayer(nn.Module):
             reduce_results=self.fuse_mhc_all_reduce,
             boundary_weight=self.hc_ffn_boundary_weight,
         )
-        if self.fuse_mhc_all_reduce and self.ffn.defers_finalize(x.shape[0]):
-            # The next layer's first boundary finalizes it with the all-reduce.
-            x = self.ffn.forward_unfinalized(x, input_ids)
-        else:
-            x = self.ffn(x, input_ids, mega_gate_metadata)
-        if mhc_stream is not None:
+        can_pub_ffn = (
+            self.fuse_mhc_all_reduce
+            and self.ffn.defers_finalize(x.shape[0])
+            and mhc_stream is not None
+            and not os.environ.get("HOPPER_NO_PUB")
+            and os.environ.get("HOPPER_USE_TARGET_MOE_PUB") == "1"
+        )
+        if can_pub_ffn:
+            self.ffn._hopper_target_pub_ctx = (mhc_stream,)
+        try:
+            if self.fuse_mhc_all_reduce and self.ffn.defers_finalize(x.shape[0]):
+                # The next layer's first boundary finalizes it with the all-reduce
+                # (or collects the multicast publish directly via PDL).
+                x = self.ffn.forward_unfinalized(x, input_ids)
+            else:
+                x = self.ffn(x, input_ids, mega_gate_metadata)
+        finally:
+            if can_pub_ffn:
+                self.ffn._hopper_target_pub_ctx = None
+        if mhc_stream is not None and not isinstance(x, PublishedAttentionOutput):
             torch.cuda.current_stream().wait_stream(mhc_stream)
         return x, residual, post_mix, res_mix, ffn_pre, previous_aux
 
